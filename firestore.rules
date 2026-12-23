@@ -1,0 +1,394 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == 'preetitiwari676@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBoundedStringList(val, maxItems) {
+      return val is list &&
+        val.size() <= maxItems &&
+        (val.size() == 0 || (val[0] is string && val[0].size() <= 80));
+    }
+
+    function isValidProgression(p) {
+      return p is map &&
+        p.keys().hasAll([
+          'unlockedSilver',
+          'unlockedGold',
+          'unlockedDiamond',
+          'unlockedRuby',
+          'unlockedRedDiamond',
+          'unlockedTigersEye',
+          'unlockedEmeraldCrown',
+          'useSilverTrail',
+          'useGoldenSparks',
+          'diamondSkinsEnabled',
+          'useRubySparks',
+          'redDiamondSkinsEnabled',
+          'useTigersEyeTrail',
+          'useEmeraldAura',
+          'unlockedTitles',
+          'equippedTitle',
+          'unlockedBonusTrophies',
+          'completedTournamentDates',
+          'tournamentWins'
+        ]) &&
+        p.keys().hasOnly([
+          'unlockedSilver',
+          'unlockedGold',
+          'unlockedDiamond',
+          'unlockedRuby',
+          'unlockedRedDiamond',
+          'unlockedTigersEye',
+          'unlockedEmeraldCrown',
+          'useSilverTrail',
+          'useGoldenSparks',
+          'diamondSkinsEnabled',
+          'useRubySparks',
+          'redDiamondSkinsEnabled',
+          'useTigersEyeTrail',
+          'useEmeraldAura',
+          'unlockedTitles',
+          'equippedTitle',
+          'unlockedBonusTrophies',
+          'completedTournamentDates',
+          'tournamentWins'
+        ]) &&
+        p.unlockedSilver is bool &&
+        p.unlockedGold is bool &&
+        p.unlockedDiamond is bool &&
+        p.unlockedRuby is bool &&
+        p.unlockedRedDiamond is bool &&
+        p.unlockedTigersEye is bool &&
+        p.unlockedEmeraldCrown is bool &&
+        p.useSilverTrail is bool &&
+        p.useGoldenSparks is bool &&
+        p.diamondSkinsEnabled is bool &&
+        p.useRubySparks is bool &&
+        p.redDiamondSkinsEnabled is bool &&
+        p.useTigersEyeTrail is bool &&
+        p.useEmeraldAura is bool &&
+        isBoundedStringList(p.unlockedTitles, 40) &&
+        (p.equippedTitle == null || (p.equippedTitle is string && p.equippedTitle.size() <= 80)) &&
+        isBoundedStringList(p.unlockedBonusTrophies, 40) &&
+        isBoundedStringList(p.completedTournamentDates, 40) &&
+        p.tournamentWins is int && p.tournamentWins >= 0 && p.tournamentWins <= 99999;
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'authProvider', 'progression', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'authProvider', 'progression', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() <= 80 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512)) &&
+        data.authProvider == 'google' &&
+        isValidProgression(data.progression) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppRating(data, uid) {
+      return data.keys().hasAll(['userId', 'displayName', 'stars', 'comment', 'platform', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'displayName', 'stars', 'comment', 'platform', 'createdAt', 'updatedAt']) &&
+        data.userId is string && data.userId == uid && isValidId(data.userId) &&
+        data.displayName is string && data.displayName.size() <= 80 &&
+        data.stars is int && data.stars >= 1 && data.stars <= 5 &&
+        data.comment is string && data.comment.size() <= 500 &&
+        data.platform in ['phone', 'desktop'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGuestLog(data, guestId) {
+      return data.keys().hasAll(['guestId', 'platform', 'createdAt']) &&
+        data.keys().hasOnly(['guestId', 'platform', 'createdAt']) &&
+        data.guestId is string &&
+        data.guestId == guestId &&
+        data.guestId.size() >= 8 &&
+        data.guestId.size() <= 64 &&
+        data.guestId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.platform in ['phone', 'desktop'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 5 && code.matches('^[A-Z2-9]{5}$');
+    }
+
+    function isValidOnlineRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'code',
+          'status',
+          'arenaId',
+          'p1FighterId',
+          'p2FighterId',
+          'hostOffer',
+          'guestAnswer',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code',
+          'status',
+          'arenaId',
+          'p1FighterId',
+          'p2FighterId',
+          'hostOffer',
+          'guestAnswer',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.code is string && data.code == roomCode && isValidRoomCode(data.code) &&
+        data.status in ['waiting', 'joined', 'closed'] &&
+        data.arenaId in ['creator_studio', 'gaming_expo', 'mumbai_rooftop'] &&
+        data.p1FighterId is string && data.p1FighterId.size() >= 1 && data.p1FighterId.size() <= 40 &&
+        data.p2FighterId is string && data.p2FighterId.size() <= 40 &&
+        data.hostOffer is string && data.hostOffer.size() <= 12000 &&
+        data.guestAnswer is string && data.guestAnswer.size() <= 12000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, uid) {
+      return data.keys().hasAll([
+          'uid',
+          'handle',
+          'avatarFighterId',
+          'rp',
+          'bestRp',
+          'wins',
+          'losses',
+          'played',
+          'won',
+          'bestStreak',
+          'favFighterId',
+          'favFighterCount',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'handle',
+          'avatarFighterId',
+          'rp',
+          'bestRp',
+          'wins',
+          'losses',
+          'played',
+          'won',
+          'bestStreak',
+          'favFighterId',
+          'favFighterCount',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 24 &&
+        data.handle.matches('^[a-zA-Z][a-zA-Z ]{0,22}[a-zA-Z]$') &&
+        data.avatarFighterId is string && data.avatarFighterId.size() >= 1 && data.avatarFighterId.size() <= 40 &&
+        data.rp is int && data.rp >= 0 && data.rp <= 99999 &&
+        data.bestRp is int && data.bestRp >= 0 && data.bestRp <= 99999 &&
+        data.wins is int && data.wins >= 0 && data.wins <= 99999 &&
+        data.losses is int && data.losses >= 0 && data.losses <= 99999 &&
+        data.played is int && data.played >= 0 && data.played <= 99999 &&
+        data.won is int && data.won >= 0 && data.won <= 99999 &&
+        data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 99999 &&
+        data.favFighterId is string && data.favFighterId.size() >= 1 && data.favFighterId.size() <= 40 &&
+        data.favFighterCount is int && data.favFighterCount >= 0 && data.favFighterCount <= 99999 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMatchRecord(data, matchId) {
+      return data.keys().hasAll([
+          'id',
+          'category',
+          'modeLabel',
+          'p1FighterId',
+          'p2FighterId',
+          'opponentLabel',
+          'won',
+          'p1Rounds',
+          'p2Rounds',
+          'rpDelta',
+          'createdAtMs',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'category',
+          'modeLabel',
+          'p1FighterId',
+          'p2FighterId',
+          'opponentLabel',
+          'won',
+          'p1Rounds',
+          'p2Rounds',
+          'rpDelta',
+          'createdAtMs',
+          'createdAt'
+        ]) &&
+        data.id is string && data.id == matchId &&
+        data.id.size() >= 4 && data.id.size() <= 64 &&
+        data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.category in ['ranked', 'friends', 'cpu'] &&
+        data.modeLabel is string && data.modeLabel.size() >= 1 && data.modeLabel.size() <= 48 &&
+        data.p1FighterId is string && data.p1FighterId.size() >= 1 && data.p1FighterId.size() <= 40 &&
+        data.p2FighterId is string && data.p2FighterId.size() >= 1 && data.p2FighterId.size() <= 40 &&
+        data.opponentLabel is string && data.opponentLabel.size() >= 1 && data.opponentLabel.size() <= 48 &&
+        data.won is bool &&
+        data.p1Rounds is int && data.p1Rounds >= 0 && data.p1Rounds <= 5 &&
+        data.p2Rounds is int && data.p2Rounds >= 0 && data.p2Rounds <= 5 &&
+        data.rpDelta is int && data.rpDelta >= -100 && data.rpDelta <= 100 &&
+        data.createdAtMs is int && data.createdAtMs >= 1600000000000 && data.createdAtMs <= 4102444800000 &&
+        data.createdAt is timestamp;
+    }
+
+    // Owner-isolated profile (contains email PII) and synced progression; verified owner admin may read/list
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().authProvider == existing().authProvider &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['progression', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'progression', 'updatedAt'])
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      match /matches/{matchId} {
+        allow get: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(matchId) &&
+          isOwner(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          isValidMatchRecord(incoming(), matchId) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(matchId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // Public non-PII leaderboard profiles (zero email/photoURL); only profile owner may write
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'handle',
+          'avatarFighterId',
+          'rp',
+          'bestRp',
+          'wins',
+          'losses',
+          'played',
+          'won',
+          'bestStreak',
+          'favFighterId',
+          'favFighterCount',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Per-user game ratings (document ID must strictly match request.auth.uid); verified owner admin may read/list
+    match /ratings/{ratingId} {
+      allow get: if isValidId(ratingId) && (isOwner(ratingId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(ratingId) &&
+        isOwner(ratingId) &&
+        isValidAppRating(incoming(), ratingId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(ratingId) &&
+        isOwner(ratingId) &&
+        isValidAppRating(incoming(), ratingId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'stars', 'comment', 'platform', 'updatedAt']);
+      allow delete: if isValidId(ratingId) && (isOwner(ratingId) || isAdmin());
+    }
+
+    // Anonymous guest session logs (create-only, zero PII); ONLY verified owner admin can read/list/delete
+    match /guest_logs/{guestId} {
+      allow get: if isValidId(guestId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(guestId) &&
+        isValidGuestLog(incoming(), guestId) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(guestId) && isAdmin();
+    }
+
+    // Ephemeral room-code WebRTC signaling docs (no list scraping, strict 5-char room code, zero PII)
+    match /online_rooms/{roomCode} {
+      allow get: if isValidRoomCode(roomCode);
+      allow list: if false;
+      allow create: if isValidRoomCode(roomCode) &&
+        isValidOnlineRoom(incoming(), roomCode) &&
+        incoming().status == 'waiting' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidRoomCode(roomCode) &&
+        isValidOnlineRoom(incoming(), roomCode) &&
+        incoming().code == existing().code &&
+        incoming().arenaId == existing().arenaId &&
+        incoming().p1FighterId == existing().p1FighterId &&
+        incoming().hostOffer == existing().hostOffer &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (existing().status == 'waiting' &&
+            incoming().status == 'joined' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'p2FighterId', 'guestAnswer', 'updatedAt'])) ||
+          (existing().status != 'closed' &&
+            incoming().status == 'closed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidRoomCode(roomCode) && isAdmin();
+    }
+  }
+}

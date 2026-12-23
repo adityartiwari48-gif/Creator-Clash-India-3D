@@ -1,0 +1,12 @@
+Creator Clash India 3D - Pen Drive Guide
+========================================
+
+1. AI Studio se is project ko ZIP download karke unzip (extract) karo.
+2. Poora folder apni pen drive mein copy kar do.
+3. Windows PC/Laptop par khelne ke liye:
+   - Pen drive kholo aur PLAY_GAME.bat par double-click karo.
+   - Pehli baar setup hone mein 1-2 minute lagega (internet + Node.js chahiye).
+   - Uske baad dist folder pen drive mein ban jayega aur game bina publish kiye seedha browser mein chalega!
+4. Mac par:
+   - PLAY_GAME.command run karo.
+5. Jab baad mein publish karna ho, AI Studio mein wapas jaakar Publish daba do.

@@ -1,0 +1,8 @@
+{
+  "name": "Creator Clash India 3D",
+  "description": "3D arena fighting game set across iconic Indian battlegrounds with customizable fighters and rigid-body arena physics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,274 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated player profile and cloud-synced game progression for Creator Clash India 3D.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player display name.",
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional avatar URL from Google Auth.",
+          "maxLength": 512
+        },
+        "email": {
+          "type": "string",
+          "description": "Owner email address (PII, owner-only or admin read).",
+          "maxLength": 160
+        },
+        "authProvider": {
+          "type": "string",
+          "description": "Sign-in provider identifier.",
+          "enum": ["google"]
+        },
+        "progression": {
+          "type": "object",
+          "description": "Cloud-synced mission unlocks, trophies, titles, and reward toggles."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "authProvider", "progression", "createdAt", "updatedAt"]
+    },
+    "AppRating": {
+      "title": "AppRating",
+      "description": "Player star rating and optional feedback submitted via the Rate Us modal.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the reviewer.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Reviewer display name (non-PII).",
+          "maxLength": 80
+        },
+        "stars": {
+          "type": "integer",
+          "description": "Star rating from 1 to 5."
+        },
+        "comment": {
+          "type": "string",
+          "description": "Optional short review comment.",
+          "maxLength": 500
+        },
+        "platform": {
+          "type": "string",
+          "description": "Device type submitting rating.",
+          "enum": ["phone", "desktop"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["userId", "displayName", "stars", "comment", "platform", "createdAt", "updatedAt"]
+    },
+    "GuestLog": {
+      "title": "GuestLog",
+      "description": "Anonymous unique guest session entry for owner-only player count analytics (zero PII).",
+      "type": "object",
+      "properties": {
+        "guestId": {
+          "type": "string",
+          "description": "Random browser-generated guest session identifier.",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "description": "Device type used by guest.",
+          "enum": ["phone", "desktop"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["guestId", "platform", "createdAt"]
+    },
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Ephemeral WebRTC signaling document for cross-device Play With a Friend room codes (no PII).",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "5-character room code matching document ID.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[A-Z2-9]{5}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "joined", "closed"]
+        },
+        "arenaId": {
+          "type": "string",
+          "enum": ["creator_studio", "gaming_expo", "mumbai_rooftop"]
+        },
+        "p1FighterId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "p2FighterId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "hostOffer": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "guestAnswer": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "status", "arenaId", "p1FighterId", "p2FighterId", "hostOffer", "guestAnswer", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII player profile and ranked leaderboard entry (no email or photoURL).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "handle": {
+          "type": "string",
+          "description": "Clean player display name (letters and spaces only, no @ or digits).",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z][a-zA-Z ]{0,22}[a-zA-Z]$"
+        },
+        "avatarFighterId": { "type": "string", "maxLength": 40 },
+        "rp": { "type": "integer" },
+        "bestRp": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "losses": { "type": "integer" },
+        "played": { "type": "integer" },
+        "won": { "type": "integer" },
+        "bestStreak": { "type": "integer" },
+        "favFighterId": { "type": "string", "maxLength": 40 },
+        "favFighterCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "handle",
+        "avatarFighterId",
+        "rp",
+        "bestRp",
+        "wins",
+        "losses",
+        "played",
+        "won",
+        "bestStreak",
+        "favFighterId",
+        "favFighterCount",
+        "updatedAt"
+      ]
+    },
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "Per-user match history record stored under users/{userId}/matches/{matchId}.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["ranked", "friends", "cpu"] },
+        "modeLabel": { "type": "string", "maxLength": 48 },
+        "p1FighterId": { "type": "string", "maxLength": 40 },
+        "p2FighterId": { "type": "string", "maxLength": 40 },
+        "opponentLabel": { "type": "string", "maxLength": 48 },
+        "won": { "type": "boolean" },
+        "p1Rounds": { "type": "integer" },
+        "p2Rounds": { "type": "integer" },
+        "rpDelta": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "category",
+        "modeLabel",
+        "p1FighterId",
+        "p2FighterId",
+        "opponentLabel",
+        "won",
+        "p1Rounds",
+        "p2Rounds",
+        "rpDelta",
+        "createdAtMs",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated player profiles (contains email PII) and synced progression. Verified owner admin may list for analytics."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchRecord" },
+      "description": "Owner-isolated match history records for signed-in players."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public non-PII ranked leaderboard entries ordered by RP."
+    },
+    "/ratings/{ratingId}": {
+      "schema": { "$ref": "#/entities/AppRating" },
+      "description": "Per-user game ratings (document ID must equal request.auth.uid). Verified owner admin may list for analytics."
+    },
+    "/guest_logs/{guestId}": {
+      "schema": { "$ref": "#/entities/GuestLog" },
+      "description": "Create-only anonymous guest login markers (no PII). Readable and deletable exclusively by verified owner admin."
+    },
+    "/online_rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/OnlineRoom" },
+      "description": "Ephemeral room-code WebRTC signaling docs (no list access, strict room code format, zero PII)."
+    }
+  }
+}
