@@ -30,7 +30,7 @@
         "authProvider": {
           "type": "string",
           "description": "Sign-in provider identifier.",
-          "enum": ["google"]
+          "enum": ["google", "password"]
         },
         "progression": {
           "type": "object",
@@ -243,6 +243,114 @@
         "createdAtMs",
         "createdAt"
       ]
+    },
+    "UserMetaState": {
+      "title": "UserMetaState",
+      "description": "Private owner-only coins wallet, unlocked victory taunts, shop titles, daily streak/spin dates, fan club choice, season badges, boss wins, and friends list.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coins": { "type": "integer" },
+        "ownedTaunts": { "type": "array" },
+        "equippedTauntId": { "type": "string", "maxLength": 40 },
+        "ownedShopTitles": { "type": "array" },
+        "streakCount": { "type": "integer" },
+        "lastStreakDate": { "type": "string", "maxLength": 16 },
+        "lastSpinDate": { "type": "string", "maxLength": 16 },
+        "clubId": { "type": "string", "maxLength": 40 },
+        "clubWeekKey": { "type": "string", "maxLength": 16 },
+        "clubPointsThisWeek": { "type": "integer" },
+        "seasonKey": { "type": "string", "maxLength": 16 },
+        "seasonBadges": { "type": "array" },
+        "bossWins": { "type": "integer" },
+        "lastBossWinWeek": { "type": "string", "maxLength": 16 },
+        "friends": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "coins",
+        "ownedTaunts",
+        "equippedTauntId",
+        "ownedShopTitles",
+        "streakCount",
+        "clubWeekKey",
+        "clubPointsThisWeek",
+        "seasonKey",
+        "seasonBadges",
+        "bossWins",
+        "friends",
+        "updatedAt"
+      ]
+    },
+    "CreatorWarClub": {
+      "title": "CreatorWarClub",
+      "description": "Public non-PII monthly Creator Fan Club war score entry with previous month snapshot.",
+      "type": "object",
+      "properties": {
+        "clubId": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-z0-9_]+$" },
+        "weekKey": { "type": "string", "minLength": 7, "maxLength": 12, "pattern": "^\\d{4}-(W)?\\d{2}$" },
+        "points": { "type": "integer" },
+        "prevPeriodKey": { "type": "string", "minLength": 7, "maxLength": 12, "pattern": "^\\d{4}-(W)?\\d{2}$" },
+        "prevPoints": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clubId", "weekKey", "points", "updatedAt"]
+    },
+    "ClubYearHistory": {
+      "title": "ClubYearHistory",
+      "description": "Immutable monthly Creator Fan Club winner record used to rank clubs across the year for yearly coin rewards (5000 / 3000 / 1500).",
+      "type": "object",
+      "properties": {
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "year": { "type": "integer" },
+        "winnerClubId": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-z0-9_]+$" },
+        "winnerPoints": { "type": "integer" },
+        "recordedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["monthKey", "year", "winnerClubId", "winnerPoints", "recordedAt"]
+    },
+    "UserPresence": {
+      "title": "UserPresence",
+      "description": "Minimal non-PII online/offline heartbeat document for accepted friends.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastActiveMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "lastActiveMs", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Symmetric friend request and accepted friendship record keyed by sorted UID pair.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromHandle": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "fromAvatar": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toHandle": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "toAvatar": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "participants": { "type": "array" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "fromUid",
+        "fromHandle",
+        "fromAvatar",
+        "toUid",
+        "toHandle",
+        "toAvatar",
+        "participants",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -253,6 +361,26 @@
     "/users/{userId}/matches/{matchId}": {
       "schema": { "$ref": "#/entities/MatchRecord" },
       "description": "Owner-isolated match history records for signed-in players."
+    },
+    "/users/{userId}/meta/state": {
+      "schema": { "$ref": "#/entities/UserMetaState" },
+      "description": "Owner-isolated player coins, taunts, daily streak/spin, fan club, season badges, boss wins, and friends list."
+    },
+    "/creator_wars/{clubId}": {
+      "schema": { "$ref": "#/entities/CreatorWarClub" },
+      "description": "Public non-PII monthly Creator Fan Club war scoreboard."
+    },
+    "/club_year_history/{monthKey}": {
+      "schema": { "$ref": "#/entities/ClubYearHistory" },
+      "description": "Public immutable monthly club winner records for the yearly club leaderboard."
+    },
+    "/presence/{uid}": {
+      "schema": { "$ref": "#/entities/UserPresence" },
+      "description": "Lightweight non-PII online/offline heartbeat readable by ID only (no list scraping)."
+    },
+    "/friend_requests/{pairId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Participant-scoped friend requests and accepted friendships."
     },
     "/leaderboard/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },

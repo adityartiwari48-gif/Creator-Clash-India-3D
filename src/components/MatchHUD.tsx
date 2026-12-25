@@ -1,10 +1,13 @@
+import { useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Coins,
   Crown,
+  Film,
   Flame,
   Music,
   Pause,
@@ -92,6 +95,8 @@ interface MatchHUDProps {
   onOpenTournamentBracket: () => void;
   onRematch: () => void;
   onExitToMenu: () => void;
+  onPlayKoReplay?: () => void;
+  lastMatchCoinReward?: number;
 }
 
 export function MatchHUD({
@@ -125,7 +130,10 @@ export function MatchHUD({
   onOpenTournamentBracket,
   onRematch,
   onExitToMenu,
+  onPlayKoReplay,
+  lastMatchCoinReward = 0,
 }: MatchHUDProps) {
+  const [dojoExpanded, setDojoExpanded] = useState(false);
   const p1Pct = Math.max(0, Math.min(100, (hud.p1.health / Math.max(1, hud.p1.maxHealth)) * 100));
   const p2Pct = Math.max(0, Math.min(100, (hud.p2.health / Math.max(1, hud.p2.maxHealth)) * 100));
   const localFighter = localPlayerIndex === 1 ? hud.p2 : hud.p1;
@@ -156,11 +164,13 @@ export function MatchHUD({
 
   const activeSuperIdx = hud.fighterBubbles.findIndex((b) => b.visible && b.kind === 'special');
   const isSuperCinematic = activeSuperIdx !== -1;
-  const isCinematicBar = hud.isFinalBlow || isSuperCinematic;
+  const victoryBubble = hud.fighterBubbles.find((b) => b.visible && b.kind === 'victory') || null;
+  const isKoReplay = Boolean(hud.koReplayActive);
+  const isCinematicBar = hud.isFinalBlow || isSuperCinematic || isKoReplay;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-2.5 md:p-4">
-      {/* Cinematic Slow-Motion Final Blow & Super Power Letterbox Bars */}
+      {/* Cinematic Slow-Motion Final Blow, KO Replay & Super Power Letterbox Bars */}
       <div
         className={`pointer-events-none fixed inset-x-0 top-0 z-30 bg-black transition-all duration-300 ${
           isCinematicBar ? 'h-8 md:h-11 opacity-95' : 'h-0 opacity-0'
@@ -171,15 +181,21 @@ export function MatchHUD({
           isCinematicBar ? 'h-8 md:h-11 opacity-95' : 'h-0 opacity-0'
         }`}
       >
-        {hud.isFinalBlow && (
+        {isKoReplay ? (
+          <span className="font-display text-xs md:text-sm font-extrabold uppercase tracking-[0.35em] text-sky-300">
+            K.O. HIGHLIGHT REPLAY
+          </span>
+        ) : hud.isFinalBlow ? (
           <span className="font-display text-xs md:text-sm font-extrabold uppercase tracking-[0.35em] text-amber-400">
             FINAL BLOW · SLOW-MO K.O.
           </span>
-        )}
+        ) : null}
       </div>
 
-      {/* Classic Arcade Top Broadcast HUD */}
-      <div className="mx-auto flex w-full max-w-6xl items-start justify-between gap-2 md:gap-3">
+      {/* Top HUD Group (keeps compact mobile Combo Dojo bar pinned directly beneath Menu & health bars) */}
+      <div className="flex w-full flex-col items-center">
+        {/* Classic Arcade Top Broadcast HUD */}
+        <div className="mx-auto flex w-full max-w-6xl items-start justify-between gap-2 md:gap-3">
         {/* Player 1 Portrait + Slanted Health & Shakti Super */}
         <div className="pointer-events-auto flex flex-1 items-start gap-2 rounded-xl border border-white/15 bg-[#090c14]/90 p-2 shadow-xl">
           <HudFighterPortrait
@@ -239,8 +255,12 @@ export function MatchHUD({
                     style={{ width: `${hud.p1.superMeter}%` }}
                   />
                 </div>
-                <span className="font-mono-tabular text-[10px] font-bold text-slate-200">
-                  {hud.p1.superMeter}%
+                <span
+                  className={`font-mono-tabular text-[10px] font-bold ${
+                    hud.p1.superMeter >= 100 ? 'text-amber-300 font-black animate-pulse' : 'text-slate-200'
+                  }`}
+                >
+                  {hud.p1.superMeter >= 100 ? 'READY!' : `${hud.p1.superMeter}%`}
                 </span>
               </div>
               {hud.p1.combo > 1 && (
@@ -367,7 +387,11 @@ export function MatchHUD({
               <div className="flex flex-1 items-center gap-1.5">
                 <div className="h-2.5 flex-1 skew-x-12 overflow-hidden border border-white/25 bg-slate-900">
                   <div
-                    className="ml-auto h-full bg-rose-500 transition-all duration-100"
+                    className={`ml-auto h-full transition-all duration-100 ${
+                      hud.p2.superMeter >= 100
+                        ? 'bg-gradient-to-l from-amber-300 via-orange-400 to-rose-500'
+                        : 'bg-rose-500'
+                    }`}
                     style={{ width: `${hud.p2.superMeter}%` }}
                   />
                 </div>
@@ -384,6 +408,100 @@ export function MatchHUD({
             borderClass="border-rose-500"
           />
         </div>
+        </div>
+
+        {/* Mobile / Short Landscape Compact Combo Dojo Strip — always directly BELOW Menu & health bars, never covers Menu or joystick */}
+        {matchMode === 'training' && hud.training && (() => {
+          const chIdx = hud.training.challengeIndex;
+          const ch = COMBO_CHALLENGES[chIdx] || COMBO_CHALLENGES[0];
+          const isCleared = hud.training.completedIds.includes(ch.id);
+          return (
+            <div className="pointer-events-auto relative z-20 mt-1.5 w-[min(94vw,460px)] rounded-lg border border-emerald-400/50 bg-[#090c14]/92 px-2.5 py-1.5 shadow-xl lg:hidden [@media(min-height:640px)]:hidden">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDojoExpanded((v) => !v)}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                >
+                  <Flame className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span className="font-display shrink-0 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                    {chIdx + 1}/{COMBO_CHALLENGES.length}
+                  </span>
+                  {isCleared && (
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                  )}
+                  <span className="truncate font-mono-tabular text-[10px] font-bold text-amber-200">
+                    {ch.sequenceLabels.join(' → ')}
+                  </span>
+                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber-300">
+                    {hud.p1.combo}/{ch.targetHits}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Previous Combo Challenge"
+                    onClick={() =>
+                      onSelectTrainingChallenge?.(
+                        (chIdx - 1 + COMBO_CHALLENGES.length) % COMBO_CHALLENGES.length
+                      )
+                    }
+                    className="rounded border border-white/15 bg-white/5 p-0.5 text-slate-300 hover:bg-white/15 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next Combo Challenge"
+                    onClick={() =>
+                      onSelectTrainingChallenge?.((chIdx + 1) % COMBO_CHALLENGES.length)
+                    }
+                    className="rounded border border-white/15 bg-white/5 p-0.5 text-slate-300 hover:bg-white/15 cursor-pointer"
+                  >
+                    <ChevronRight className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Reset Dummy"
+                    onClick={() => onResetTraining?.()}
+                    className="rounded border border-sky-400/45 bg-sky-500/15 p-0.5 text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                  </button>
+                  {onOpenMoves && (
+                    <button
+                      type="button"
+                      aria-label="Moves"
+                      onClick={() => {
+                        soundManager.playUiSelect();
+                        onOpenMoves();
+                      }}
+                      className="rounded border border-amber-400/45 bg-amber-500/15 p-0.5 text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                    >
+                      <BookOpen className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              {hud.training.justCompletedTitle && (
+                <div className="mt-1 rounded border border-emerald-400 bg-emerald-500/20 px-2 py-0.5 text-center text-[10px] font-extrabold text-emerald-200">
+                  CLEARED: {hud.training.justCompletedTitle}!
+                </div>
+              )}
+              {dojoExpanded && (
+                <div className="mt-1.5 border-t border-white/10 pt-1.5 text-[10px]">
+                  <div className="font-display font-bold text-white">{ch.title}</div>
+                  <div className="text-slate-300">{ch.hint}</div>
+                  <div className="mt-1 flex items-center justify-between font-mono-tabular text-slate-200">
+                    <span>DMG {hud.p1.comboDamage}/{ch.targetDamage}</span>
+                    <span>Last {hud.training.lastHitDamage}</span>
+                    <span className="text-sky-300">Best {hud.training.bestCombo}x · {hud.training.bestDamage}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Floating 3D-Projected In-Match Speech Bubbles + Top-Anchored Super Dialogue Banner */}
@@ -429,13 +547,17 @@ export function MatchHUD({
                         {b.superTitle}
                       </div>
                     )}
-                    <div className="font-display text-[11px] md:text-xs font-bold leading-snug text-white line-clamp-2">
+                    <div className="font-display text-[11px] md:text-xs font-bold leading-snug text-white break-words">
                       “{b.text}”
                     </div>
                   </div>
                 </div>
               </div>
             );
+          }
+          if (b.kind === 'victory') {
+            // Victory dialogue renders cleanly at the bottom edge so it never covers the winning fighter's emote/taunt
+            return null;
           }
           return (
             <div
@@ -469,124 +591,124 @@ export function MatchHUD({
         })}
       </div>
 
-      {/* Combo Challenge Training Overlay (Side-docked below P1 bar so center arena stays 100% open) */}
+      {/* Combo Challenge Training Overlay: Full side-docked card on tall desktop screens only (mobile strip is anchored directly under top HUD above) */}
       {matchMode === 'training' && hud.training && (() => {
         const chIdx = hud.training.challengeIndex;
         const ch = COMBO_CHALLENGES[chIdx] || COMBO_CHALLENGES[0];
         const isCleared = hud.training.completedIds.includes(ch.id);
         return (
-          <div className="pointer-events-auto fixed left-3 top-[108px] z-20 w-[min(92vw,310px)] rounded-xl border border-emerald-400/50 bg-[#090c14]/92 p-3 shadow-2xl">
-            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
-              <div className="flex items-center gap-1.5">
-                <Flame className="h-4 w-4 text-emerald-400" />
-                <span className="font-display text-xs font-extrabold uppercase tracking-wider text-emerald-300">
-                  Trial {chIdx + 1}/{COMBO_CHALLENGES.length}
-                </span>
-                {isCleared && (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+            <div className="pointer-events-auto fixed left-3 top-[108px] z-20 hidden w-[300px] rounded-xl border border-emerald-400/50 bg-[#090c14]/92 p-3 shadow-2xl lg:block [@media(max-height:639px)]:hidden">
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                <div className="flex items-center gap-1.5">
+                  <Flame className="h-4 w-4 text-emerald-400" />
+                  <span className="font-display text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                    Trial {chIdx + 1}/{COMBO_CHALLENGES.length}
+                  </span>
+                  {isCleared && (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                  )}
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Previous Combo Challenge"
+                    onClick={() =>
+                      onSelectTrainingChallenge?.(
+                        (chIdx - 1 + COMBO_CHALLENGES.length) % COMBO_CHALLENGES.length
+                      )
+                    }
+                    className="rounded border border-white/15 bg-white/5 p-1 text-slate-300 hover:bg-white/15 hover:text-white cursor-pointer"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next Combo Challenge"
+                    onClick={() =>
+                      onSelectTrainingChallenge?.((chIdx + 1) % COMBO_CHALLENGES.length)
+                    }
+                    className="rounded border border-white/15 bg-white/5 p-1 text-slate-300 hover:bg-white/15 hover:text-white cursor-pointer"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-2">
+                <div className="font-display text-sm font-bold text-white">{ch.title}</div>
+                <div className="text-[11px] text-slate-300">{ch.subtitle}</div>
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center gap-1">
+                {ch.sequenceLabels.map((step, sIdx) => (
+                  <span key={`${step}-${sIdx}`} className="flex items-center gap-1">
+                    <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber-200">
+                      {step}
+                    </span>
+                    {sIdx < ch.sequenceLabels.length - 1 && (
+                      <span className="text-[10px] text-slate-500">→</span>
+                    )}
+                  </span>
+                ))}
+              </div>
+
+              <div className="mt-1.5 text-[10px] text-slate-400">{ch.hint}</div>
+
+              {hud.training.justCompletedTitle && (
+                <div className="mt-2 rounded-lg border border-emerald-400 bg-emerald-500/20 px-2.5 py-1 text-center text-[11px] font-extrabold text-emerald-200">
+                  TRIAL CLEARED: {hud.training.justCompletedTitle}!
+                </div>
+              )}
+
+              <div className="mt-2.5 grid grid-cols-2 gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] p-2 font-mono-tabular text-[11px]">
+                <div>
+                  <div className="text-[9px] uppercase text-slate-400">Combo Hits</div>
+                  <div className="font-bold text-amber-300">
+                    {hud.p1.combo} / {ch.targetHits}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase text-slate-400">Chain Damage</div>
+                  <div className="font-bold text-emerald-300">
+                    {hud.p1.comboDamage} / {ch.targetDamage}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase text-slate-400">Last Hit</div>
+                  <div className="font-bold text-slate-200">{hud.training.lastHitDamage} DMG</div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase text-slate-400">Session Best</div>
+                  <div className="font-bold text-sky-300">
+                    {hud.training.bestCombo}x · {hud.training.bestDamage}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-2.5 flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onResetTraining?.()}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-sky-400/45 bg-sky-500/15 py-1.5 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reset [R]
+                </button>
+                {onOpenMoves && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundManager.playUiSelect();
+                      onOpenMoves();
+                    }}
+                    className="flex items-center justify-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                  >
+                    <BookOpen className="h-3 w-3" />
+                    Moves
+                  </button>
                 )}
               </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Previous Combo Challenge"
-                  onClick={() =>
-                    onSelectTrainingChallenge?.(
-                      (chIdx - 1 + COMBO_CHALLENGES.length) % COMBO_CHALLENGES.length
-                    )
-                  }
-                  className="rounded border border-white/15 bg-white/5 p-1 text-slate-300 hover:bg-white/15 hover:text-white cursor-pointer"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next Combo Challenge"
-                  onClick={() =>
-                    onSelectTrainingChallenge?.((chIdx + 1) % COMBO_CHALLENGES.length)
-                  }
-                  className="rounded border border-white/15 bg-white/5 p-1 text-slate-300 hover:bg-white/15 hover:text-white cursor-pointer"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
             </div>
-
-            <div className="mt-2">
-              <div className="font-display text-sm font-bold text-white">{ch.title}</div>
-              <div className="text-[11px] text-slate-300">{ch.subtitle}</div>
-            </div>
-
-            <div className="mt-2 flex flex-wrap items-center gap-1">
-              {ch.sequenceLabels.map((step, sIdx) => (
-                <span key={`${step}-${sIdx}`} className="flex items-center gap-1">
-                  <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-amber-200">
-                    {step}
-                  </span>
-                  {sIdx < ch.sequenceLabels.length - 1 && (
-                    <span className="text-[10px] text-slate-500">→</span>
-                  )}
-                </span>
-              ))}
-            </div>
-
-            <div className="mt-1.5 text-[10px] text-slate-400">{ch.hint}</div>
-
-            {hud.training.justCompletedTitle && (
-              <div className="mt-2 rounded-lg border border-emerald-400 bg-emerald-500/20 px-2.5 py-1 text-center text-[11px] font-extrabold text-emerald-200">
-                TRIAL CLEARED: {hud.training.justCompletedTitle}!
-              </div>
-            )}
-
-            <div className="mt-2.5 grid grid-cols-2 gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] p-2 font-mono-tabular text-[11px]">
-              <div>
-                <div className="text-[9px] uppercase text-slate-400">Combo Hits</div>
-                <div className="font-bold text-amber-300">
-                  {hud.p1.combo} / {ch.targetHits}
-                </div>
-              </div>
-              <div>
-                <div className="text-[9px] uppercase text-slate-400">Chain Damage</div>
-                <div className="font-bold text-emerald-300">
-                  {hud.p1.comboDamage} / {ch.targetDamage}
-                </div>
-              </div>
-              <div>
-                <div className="text-[9px] uppercase text-slate-400">Last Hit</div>
-                <div className="font-bold text-slate-200">{hud.training.lastHitDamage} DMG</div>
-              </div>
-              <div>
-                <div className="text-[9px] uppercase text-slate-400">Session Best</div>
-                <div className="font-bold text-sky-300">
-                  {hud.training.bestCombo}x · {hud.training.bestDamage}
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-2.5 flex gap-1.5">
-              <button
-                type="button"
-                onClick={() => onResetTraining?.()}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-sky-400/45 bg-sky-500/15 py-1.5 text-[11px] font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
-              >
-                <RotateCcw className="h-3 w-3" />
-                Reset [R]
-              </button>
-              {onOpenMoves && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundManager.playUiSelect();
-                    onOpenMoves();
-                  }}
-                  className="flex items-center justify-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
-                >
-                  <BookOpen className="h-3 w-3" />
-                  Moves
-                </button>
-              )}
-            </div>
-          </div>
         );
       })()}
 
@@ -604,7 +726,7 @@ export function MatchHUD({
       )}
 
       {/* Top-Anchored SHAKTI / DEMONITIZED / Combat Callout Pill (top: 75px) — Keeps Center 3D Arena Clear */}
-      {hud.hitCallout && !isSuperCinematic && (hud.phase === 'fighting' || hud.phase === 'round_end') && (
+      {hud.hitCallout && !isSuperCinematic && hud.phase === 'fighting' && (
         <div
           key={hud.hitCallout.id}
           className="pointer-events-none fixed left-1/2 top-[75px] z-25 -translate-x-1/2"
@@ -618,28 +740,68 @@ export function MatchHUD({
         </div>
       )}
 
-      {/* Center Banners: Intro Countdown, Round End, Match End */}
-      <div className="flex flex-col items-center justify-center gap-3">
-        {(hud.phase === 'intro' || hud.phase === 'round_end') && (
-          <div
-            className={`font-display font-extrabold uppercase tracking-wide text-amber-400 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] text-center ${
-              hud.phase === 'round_end'
-                ? 'rounded-full border border-amber-400/70 bg-slate-950/80 px-5 py-1.5 text-xl md:text-3xl -mt-[38vh]'
-                : 'text-4xl md:text-6xl'
-            }`}
-          >
+      {/* Center Intro Countdown */}
+      {hud.phase === 'intro' && (
+        <div className="flex flex-col items-center justify-center">
+          <div className="font-display text-4xl md:text-6xl font-extrabold uppercase tracking-wide text-amber-400 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] text-center">
             {hud.bannerText}
           </div>
-        )}
+        </div>
+      )}
 
-        {hud.phase === 'match_end' && (
-          <div className="pointer-events-auto max-w-md rounded-xl border-2 border-amber-400 bg-[#0b0d13]/96 px-7 py-6 text-center shadow-2xl">
-            <div className="text-xs font-extrabold tracking-widest text-amber-400">
-              {hud.winReason === 'TIME' ? 'TIME OVER' : 'K.O.!'}
-            </div>
-            <div className="font-display mt-1 text-3xl md:text-4xl font-bold text-white">
+      {/* Top-Docked Round End Banner */}
+      {hud.phase === 'round_end' && (
+        <>
+          <div className="pointer-events-none fixed left-1/2 top-[78px] md:top-[90px] z-25 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 max-w-[94vw]">
+            <div className="font-display whitespace-nowrap rounded-full border border-amber-400/80 bg-slate-950/88 px-4 py-1 text-sm sm:text-lg md:text-xl font-extrabold uppercase tracking-wide text-amber-400 shadow-[0_6px_20px_rgba(0,0,0,0.75)]">
               {hud.bannerText}
             </div>
+          </div>
+
+          {victoryBubble && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-4 md:bottom-6 z-25 flex justify-center px-3">
+              <div
+                className="max-w-lg rounded-full border-2 bg-slate-950/88 px-5 py-1.5 text-center shadow-[0_8px_28px_rgba(0,0,0,0.75)]"
+                style={{ borderColor: victoryBubble.accentColor }}
+              >
+                <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 mr-2">
+                  {victoryBubble.speakerName}
+                </span>
+                <span className="font-display text-xs sm:text-sm font-bold text-white">
+                  “{victoryBubble.text}”
+                </span>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Bottom-Docked Match End Card — Leaves Center 3D Winner & Emote/Taunt Completely Unobstructed */}
+      <div className="flex flex-col items-center justify-center">
+        {hud.phase === 'match_end' && !isKoReplay && (
+          <div className="pointer-events-auto fixed inset-x-0 bottom-3 md:bottom-5 z-30 flex justify-center px-3">
+            <div className="w-full max-w-2xl rounded-2xl border-2 border-amber-400/90 bg-[#0b0d13]/88 backdrop-blur-md px-5 py-3.5 text-center shadow-[0_12px_40px_rgba(0,0,0,0.85)]">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <span className="rounded bg-amber-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-widest text-slate-950">
+                  {hud.winReason === 'TIME' ? 'TIME OVER' : 'K.O.!'}
+                </span>
+                <span className="font-display text-xl sm:text-2xl md:text-3xl font-bold text-white leading-none">
+                  {hud.bannerText}
+                </span>
+              </div>
+
+              {victoryBubble && (
+                <div className="mt-1.5 font-display text-xs sm:text-sm font-bold italic text-amber-100/95">
+                  “{victoryBubble.text}”
+                </div>
+              )}
+
+              {lastMatchCoinReward > 0 && (
+                <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/15 px-3 py-0.5 text-xs font-black text-amber-200">
+                  <Coins className="h-3.5 w-3.5 text-amber-400" />
+                  <span>+{lastMatchCoinReward} Coins Earned!</span>
+                </div>
+              )}
 
             {newlyUnlockedTier && (
               <div className="mt-3 rounded-lg border border-amber-400/50 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-300 flex items-center justify-center gap-2">
@@ -718,6 +880,18 @@ export function MatchHUD({
                   <RotateCcw className="h-4 w-4" /> Rematch
                 </button>
               ) : null}
+              {onPlayKoReplay && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundManager.playUiSelect();
+                    onPlayKoReplay();
+                  }}
+                  className="flex items-center gap-1.5 rounded-lg border border-sky-400/50 bg-sky-500/15 px-4 py-2.5 text-sm font-bold text-sky-100 hover:bg-sky-500/25 cursor-pointer"
+                >
+                  <Film className="h-4 w-4 text-sky-300" /> KO Replay
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onExitToMenu}
@@ -760,6 +934,7 @@ export function MatchHUD({
                 </div>
               </div>
             )}
+            </div>
           </div>
         )}
       </div>

@@ -108,7 +108,7 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() <= 80 &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
         (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512)) &&
-        data.authProvider == 'google' &&
+        data.authProvider in ['google', 'password'] &&
         isValidProgression(data.progression) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -268,6 +268,147 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidMetaState(data, uid) {
+      return data.keys().hasAll([
+          'uid',
+          'coins',
+          'ownedTaunts',
+          'equippedTauntId',
+          'ownedShopTitles',
+          'streakCount',
+          'clubWeekKey',
+          'clubPointsThisWeek',
+          'seasonKey',
+          'seasonBadges',
+          'bossWins',
+          'friends',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'coins',
+          'ownedTaunts',
+          'equippedTauntId',
+          'ownedShopTitles',
+          'streakCount',
+          'lastStreakDate',
+          'lastSpinDate',
+          'clubId',
+          'clubWeekKey',
+          'clubPointsThisWeek',
+          'seasonKey',
+          'seasonBadges',
+          'bossWins',
+          'lastBossWinWeek',
+          'friends',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.coins is int && data.coins >= 0 && data.coins <= 999999 &&
+        isBoundedStringList(data.ownedTaunts, 20) &&
+        data.equippedTauntId is string && data.equippedTauntId.size() >= 1 && data.equippedTauntId.size() <= 40 &&
+        isBoundedStringList(data.ownedShopTitles, 25) &&
+        data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 7 &&
+        (!('lastStreakDate' in data) || data.lastStreakDate == null || (data.lastStreakDate is string && data.lastStreakDate.size() <= 16)) &&
+        (!('lastSpinDate' in data) || data.lastSpinDate == null || (data.lastSpinDate is string && data.lastSpinDate.size() <= 16)) &&
+        (!('clubId' in data) || data.clubId == null || (data.clubId is string && data.clubId.size() <= 40)) &&
+        data.clubWeekKey is string && data.clubWeekKey.size() >= 7 && data.clubWeekKey.size() <= 16 &&
+        data.clubPointsThisWeek is int && data.clubPointsThisWeek >= 0 && data.clubPointsThisWeek <= 999999 &&
+        data.seasonKey is string && data.seasonKey.size() >= 7 && data.seasonKey.size() <= 16 &&
+        isBoundedStringList(data.seasonBadges, 30) &&
+        data.bossWins is int && data.bossWins >= 0 && data.bossWins <= 99999 &&
+        (!('lastBossWinWeek' in data) || data.lastBossWinWeek == null || (data.lastBossWinWeek is string && data.lastBossWinWeek.size() <= 16)) &&
+        data.friends is list && data.friends.size() <= 30 &&
+        (data.friends.size() == 0 || data.friends[0] is map) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCreatorWarClub(data, clubId) {
+      return data.keys().hasAll(['clubId', 'weekKey', 'points', 'updatedAt']) &&
+        data.keys().hasOnly(['clubId', 'weekKey', 'points', 'prevPeriodKey', 'prevPoints', 'updatedAt']) &&
+        data.clubId is string && data.clubId == clubId &&
+        data.clubId.size() >= 2 && data.clubId.size() <= 40 &&
+        data.clubId.matches('^[a-z0-9_]+$') &&
+        data.weekKey is string && data.weekKey.size() >= 7 && data.weekKey.size() <= 12 &&
+        data.weekKey.matches('^\\d{4}-(W)?\\d{2}$') &&
+        data.points is int && data.points >= 0 && data.points <= 99999999 &&
+        (!('prevPeriodKey' in data) || (
+          data.prevPeriodKey is string &&
+          data.prevPeriodKey.size() >= 7 && data.prevPeriodKey.size() <= 12 &&
+          data.prevPeriodKey.matches('^\\d{4}-(W)?\\d{2}$')
+        )) &&
+        (!('prevPoints' in data) || (
+          data.prevPoints is int && data.prevPoints >= 0 && data.prevPoints <= 99999999
+        )) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMonthKey(key) {
+      return key is string && key.size() == 7 && key.matches('^\\d{4}-\\d{2}$');
+    }
+
+    function isValidClubYearHistory(data, monthKey) {
+      return data.keys().hasAll(['monthKey', 'year', 'winnerClubId', 'winnerPoints', 'recordedAt']) &&
+        data.keys().hasOnly(['monthKey', 'year', 'winnerClubId', 'winnerPoints', 'recordedAt']) &&
+        data.monthKey is string && data.monthKey == monthKey && isValidMonthKey(data.monthKey) &&
+        data.year is int && data.year >= 2026 && data.year <= 2100 &&
+        data.winnerClubId is string && data.winnerClubId.size() >= 2 && data.winnerClubId.size() <= 40 &&
+        data.winnerClubId.matches('^[a-z0-9_]+$') &&
+        data.winnerPoints is int && data.winnerPoints >= 1 && data.winnerPoints <= 99999999 &&
+        data.recordedAt is timestamp;
+    }
+
+    function isValidPresence(data, uid) {
+      return data.keys().hasAll(['uid', 'lastActiveMs', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'lastActiveMs', 'updatedAt']) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.lastActiveMs is int && data.lastActiveMs >= 1600000000000 && data.lastActiveMs <= 4102444800000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFriendRequest(data, pairId) {
+      return data.keys().hasAll([
+          'id',
+          'fromUid',
+          'fromHandle',
+          'fromAvatar',
+          'toUid',
+          'toHandle',
+          'toAvatar',
+          'participants',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'fromUid',
+          'fromHandle',
+          'fromAvatar',
+          'toUid',
+          'toHandle',
+          'toAvatar',
+          'participants',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is string && data.id == pairId && isValidId(data.id) &&
+        data.fromUid is string && isValidId(data.fromUid) &&
+        data.toUid is string && isValidId(data.toUid) &&
+        data.fromUid != data.toUid &&
+        data.fromHandle is string && data.fromHandle.size() >= 2 && data.fromHandle.size() <= 24 &&
+        data.toHandle is string && data.toHandle.size() >= 2 && data.toHandle.size() <= 24 &&
+        data.fromAvatar is string && data.fromAvatar.size() >= 1 && data.fromAvatar.size() <= 40 &&
+        data.toAvatar is string && data.toAvatar.size() >= 1 && data.toAvatar.size() <= 40 &&
+        data.participants is list && data.participants.size() == 2 &&
+        data.participants[0] is string && data.participants[1] is string &&
+        data.fromUid in data.participants && data.toUid in data.participants &&
+        data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Owner-isolated profile (contains email PII) and synced progression; verified owner admin may read/list
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -301,6 +442,125 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isValidId(userId) && isValidId(matchId) && (isOwner(userId) || isAdmin());
       }
+
+      match /meta/{docId} {
+        allow get: if isValidId(userId) && docId == 'state' && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && docId == 'state' &&
+          isOwner(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          isValidMetaState(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && docId == 'state' &&
+          isOwner(userId) &&
+          isValidMetaState(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'coins',
+            'ownedTaunts',
+            'equippedTauntId',
+            'ownedShopTitles',
+            'streakCount',
+            'lastStreakDate',
+            'lastSpinDate',
+            'clubId',
+            'clubWeekKey',
+            'clubPointsThisWeek',
+            'seasonKey',
+            'seasonBadges',
+            'bossWins',
+            'lastBossWinWeek',
+            'friends',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && docId == 'state' && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // Public weekly Creator Fan Club war scoreboard (zero PII); verified signed-in users can add 1..50 points per win
+    match /creator_wars/{clubId} {
+      allow get: if isValidId(clubId);
+      allow list: if true;
+      allow create: if isValidId(clubId) &&
+        isSignedIn() &&
+        isValidCreatorWarClub(incoming(), clubId) &&
+        incoming().points >= 1 && incoming().points <= 50 &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(clubId) &&
+        isSignedIn() &&
+        isValidCreatorWarClub(incoming(), clubId) &&
+        incoming().clubId == existing().clubId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['weekKey', 'points', 'prevPeriodKey', 'prevPoints', 'updatedAt']) &&
+        (
+          (incoming().weekKey == existing().weekKey &&
+            incoming().points >= existing().points &&
+            incoming().points <= existing().points + 50 &&
+            !incoming().diff(existing()).affectedKeys().hasAny(['prevPeriodKey', 'prevPoints'])) ||
+          (incoming().weekKey != existing().weekKey &&
+            incoming().points >= 1 && incoming().points <= 50 &&
+            incoming().prevPeriodKey == existing().weekKey &&
+            incoming().prevPoints == existing().points)
+        );
+      allow delete: if isValidId(clubId) && isAdmin();
+    }
+
+    // Public immutable monthly club winner snapshots for Yearly Club Leaderboard (zero PII)
+    match /club_year_history/{monthKey} {
+      allow get: if isValidMonthKey(monthKey);
+      allow list: if true;
+      allow create: if isValidMonthKey(monthKey) &&
+        isSignedIn() &&
+        isValidClubYearHistory(incoming(), monthKey) &&
+        incoming().recordedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidMonthKey(monthKey) && isAdmin();
+    }
+
+    // Lightweight non-PII online/offline heartbeat (no list scraping)
+    match /presence/{uid} {
+      allow get: if isValidId(uid);
+      allow list: if false;
+      allow create: if isValidId(uid) &&
+        isOwner(uid) &&
+        isValidPresence(incoming(), uid) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) &&
+        isOwner(uid) &&
+        isValidPresence(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastActiveMs', 'updatedAt']);
+      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+    }
+
+    // Participant-scoped friend requests and accepted friendships (zero email PII)
+    match /friend_requests/{pairId} {
+      allow get: if isValidId(pairId) && isSignedIn() && (resource == null || request.auth.uid in existing().participants || isAdmin());
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
+      allow create: if isValidId(pairId) &&
+        isSignedIn() &&
+        isValidFriendRequest(incoming(), pairId) &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        pairId == (incoming().fromUid < incoming().toUid ? incoming().fromUid + '_' + incoming().toUid : incoming().toUid + '_' + incoming().fromUid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(pairId) &&
+        isSignedIn() &&
+        isValidFriendRequest(incoming(), pairId) &&
+        incoming().id == existing().id &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().toUid == existing().toUid &&
+        incoming().participants == existing().participants &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        existing().status == 'pending' &&
+        request.auth.uid == existing().toUid &&
+        incoming().status in ['accepted', 'declined'];
+      allow delete: if isValidId(pairId) && isSignedIn() && (request.auth.uid in existing().participants || isAdmin());
     }
 
     // Public non-PII leaderboard profiles (zero email/photoURL); only profile owner may write

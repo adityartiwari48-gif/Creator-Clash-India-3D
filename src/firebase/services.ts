@@ -1,17 +1,41 @@
-import { User, getRedirectResult, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth';
 import {
+  User,
+  createUserWithEmailAndPassword,
+  getRedirectResult,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
+import {
+  DocumentData,
+  QueryDocumentSnapshot,
   collection,
+  deleteDoc,
   doc,
   getCountFromServer,
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
+  where,
 } from 'firebase/firestore';
+import {
+  ClubYearHistoryEntry,
+  FriendRequestRecord,
+  FriendRequestStatus,
+  MonthlyClubChampion,
+  buildFriendPairId,
+} from '../data/features';
 import { FighterId, ProgressionState } from '../types/game';
 import {
   LeaderboardEntry,
@@ -168,6 +192,45 @@ export async function signInWithGoogleRedirect(): Promise<void> {
   await signInWithRedirect(auth, googleProvider);
 }
 
+export async function signInWithEmail(email: string, password: string): Promise<User> {
+  const cleanEmail = email.trim();
+  const result = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  return result.user;
+}
+
+export async function signUpWithEmail(
+  email: string,
+  password: string,
+  displayName?: string
+): Promise<User> {
+  const cleanEmail = email.trim();
+  const result = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  const cleanName = (displayName ?? '').trim().slice(0, 40);
+  if (cleanName) {
+    try {
+      await updateProfile(result.user, { displayName: cleanName });
+    } catch {
+      // Account is already created; proceed even if profile name update fails
+    }
+  }
+  try {
+    await sendEmailVerification(result.user);
+  } catch {
+    // Non-fatal; user can resend verification later
+  }
+  return result.user;
+}
+
+export async function resendVerificationEmail(user?: User | null): Promise<void> {
+  const target = user ?? auth.currentUser;
+  if (!target || target.emailVerified) return;
+  await sendEmailVerification(target);
+}
+
+export async function resetEmailPassword(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
+}
+
 export async function checkGoogleRedirectResult(): Promise<User | null> {
   try {
     const result = await getRedirectResult(auth);
@@ -229,11 +292,19 @@ export async function syncUserProfileAndLoadProgression(
   user: User,
   localProgression: ProgressionState
 ): Promise<ProgressionState> {
+  if (!user.emailVerified) {
+    return sanitizeProgression(localProgression);
+  }
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
   const safeName = (user.displayName || 'Player').slice(0, MAX_DISPLAY_NAME);
   const safeEmail = (user.email || '').slice(0, MAX_EMAIL);
   const safePhoto = (user.photoURL || '').slice(0, MAX_PHOTO_URL);
+  const authProvider: 'google' | 'password' = user.providerData.some(
+    (p) => p.providerId === 'google.com'
+  )
+    ? 'google'
+    : 'password';
 
   try {
     const snap = await getDoc(ref);
@@ -244,7 +315,7 @@ export async function syncUserProfileAndLoadProgression(
         displayName: safeName,
         email: safeEmail,
         photoURL: safePhoto,
-        authProvider: 'google',
+        authProvider,
         progression: cleanProg,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -299,6 +370,7 @@ export async function saveCloudProgression(
   user: User,
   progression: ProgressionState
 ): Promise<void> {
+  if (!user.emailVerified) return;
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
   try {
@@ -312,6 +384,7 @@ export async function saveCloudProgression(
 }
 
 export async function loadCloudRating(user: User): Promise<SavedRating | null> {
+  if (!user.emailVerified) return null;
   const path = `ratings/${user.uid}`;
   const ref = doc(db, 'ratings', user.uid);
   try {
@@ -332,6 +405,7 @@ export async function submitCloudRating(
   user: User,
   rating: SavedRating
 ): Promise<void> {
+  if (!user.emailVerified) return;
   const path = `ratings/${user.uid}`;
   const ref = doc(db, 'ratings', user.uid);
   const safeName = (user.displayName || 'Player').slice(0, MAX_DISPLAY_NAME);
@@ -532,31 +606,72 @@ export async function upsertLeaderboardProfile(
   }
 }
 
-export async function fetchLeaderboardTop(maxItems = 50): Promise<LeaderboardEntry[]> {
+function mapLeaderboardDoc(d: QueryDocumentSnapshot<DocumentData> | { id: string; data: () => DocumentData }): LeaderboardEntry {
+  const data = d.data();
+  return {
+    uid: String(data.uid || d.id),
+    handle: typeof data.handle === 'string' && data.handle.trim() ? data.handle : 'Player',
+    avatarFighterId: (data.avatarFighterId as FighterId) || 'sourav_joshi',
+    rp: clampInt(data.rp, 0, 99999, 1000),
+    bestRp: clampInt(data.bestRp, 0, 99999, 1000),
+    wins: clampInt(data.wins, 0, 99999, 0),
+    losses: clampInt(data.losses, 0, 99999, 0),
+    played: clampInt(data.played, 0, 99999, 0),
+    won: clampInt(data.won, 0, 99999, 0),
+    bestStreak: clampInt(data.bestStreak, 0, 99999, 0),
+    favFighterId: (data.favFighterId as FighterId) || (data.avatarFighterId as FighterId) || 'sourav_joshi',
+    favFighterCount: clampInt(data.favFighterCount, 0, 99999, 0),
+    updatedLabel: formatTimestamp(data.updatedAt),
+  };
+}
+
+export interface LeaderboardPageResult {
+  entries: LeaderboardEntry[];
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}
+
+export async function fetchLeaderboardPage(
+  pageSize = 50,
+  cursor?: QueryDocumentSnapshot<DocumentData> | null
+): Promise<LeaderboardPageResult> {
+  const safeLimit = Math.min(100, Math.max(1, pageSize));
   try {
-    const snap = await getDocs(
-      query(collection(db, 'leaderboard'), orderBy('rp', 'desc'), limit(Math.min(50, Math.max(1, maxItems))))
-    );
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        uid: String(data.uid || d.id),
-        handle: typeof data.handle === 'string' && data.handle.trim() ? data.handle : 'Player',
-        avatarFighterId: (data.avatarFighterId as FighterId) || 'sourav_joshi',
-        rp: clampInt(data.rp, 0, 99999, 1000),
-        bestRp: clampInt(data.bestRp, 0, 99999, 1000),
-        wins: clampInt(data.wins, 0, 99999, 0),
-        losses: clampInt(data.losses, 0, 99999, 0),
-        played: clampInt(data.played, 0, 99999, 0),
-        won: clampInt(data.won, 0, 99999, 0),
-        bestStreak: clampInt(data.bestStreak, 0, 99999, 0),
-        favFighterId: (data.favFighterId as FighterId) || (data.avatarFighterId as FighterId) || 'sourav_joshi',
-        favFighterCount: clampInt(data.favFighterCount, 0, 99999, 0),
-        updatedLabel: formatTimestamp(data.updatedAt),
-      };
-    });
+    const q = cursor
+      ? query(
+          collection(db, 'leaderboard'),
+          orderBy('rp', 'desc'),
+          startAfter(cursor),
+          limit(safeLimit)
+        )
+      : query(collection(db, 'leaderboard'), orderBy('rp', 'desc'), limit(safeLimit));
+    const snap = await getDocs(q);
+    return {
+      entries: snap.docs.map((d) => mapLeaderboardDoc(d)),
+      lastDoc: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null,
+      hasMore: snap.docs.length === safeLimit,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'leaderboard');
+  }
+}
+
+export async function fetchLeaderboardTop(maxItems = 50): Promise<LeaderboardEntry[]> {
+  const page = await fetchLeaderboardPage(maxItems, null);
+  return page.entries;
+}
+
+export async function fetchLeaderboardEntryByUid(
+  uid: string
+): Promise<LeaderboardEntry | null> {
+  const cleanUid = uid.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanUid) return null;
+  try {
+    const snap = await getDoc(doc(db, 'leaderboard', cleanUid));
+    if (!snap.exists()) return null;
+    return mapLeaderboardDoc(snap);
+  } catch {
+    return null;
   }
 }
 
@@ -624,3 +739,369 @@ export async function fetchCloudMatchHistory(
   }
 }
 
+export async function loadCloudMetaSave(
+  user: User
+): Promise<Partial<import('../data/features').MetaSaveData> | null> {
+  if (!user.emailVerified) return null;
+  try {
+    const snap = await getDoc(doc(db, 'users', user.uid, 'meta', 'state'));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return d as Partial<import('../data/features').MetaSaveData>;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCloudMetaSave(
+  user: User,
+  meta: import('../data/features').MetaSaveData
+): Promise<void> {
+  if (!user.emailVerified) return;
+  const ref = doc(db, 'users', user.uid, 'meta', 'state');
+  try {
+    await setDoc(ref, {
+      uid: user.uid,
+      coins: Math.max(0, Math.min(999999, Math.floor(meta.coins))),
+      ownedTaunts: meta.ownedTaunts.slice(0, 20),
+      equippedTauntId: meta.equippedTauntId.slice(0, 40),
+      ownedShopTitles: meta.ownedShopTitles.slice(0, 25),
+      streakCount: Math.max(0, Math.min(7, Math.floor(meta.streakCount))),
+      lastStreakDate: meta.lastStreakDate ?? null,
+      lastSpinDate: meta.lastSpinDate ?? null,
+      clubId: meta.clubId ?? null,
+      clubWeekKey: meta.clubWeekKey.slice(0, 16),
+      clubPointsThisWeek: Math.max(0, Math.min(999999, Math.floor(meta.clubPointsThisWeek))),
+      seasonKey: meta.seasonKey.slice(0, 16),
+      seasonBadges: meta.seasonBadges.slice(0, 30),
+      bossWins: Math.max(0, Math.min(99999, Math.floor(meta.bossWins))),
+      lastBossWinWeek: meta.lastBossWinWeek ?? null,
+      friends: meta.friends.slice(0, 30).map((f) => ({
+        id: f.id.slice(0, 48),
+        handle: f.handle.slice(0, 24),
+        avatarFighterId: String(f.avatarFighterId).slice(0, 40),
+        addedAtMs: Math.max(0, Math.floor(f.addedAtMs)),
+      })),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Local storage remains source of truth if offline
+  }
+}
+
+export async function fetchCreatorWarStandings(
+  monthKey: string,
+  prevMonthKey?: string
+): Promise<{
+  standings: Array<{ clubId: FighterId; points: number; weekKey: string }>;
+  prevChampion: import('../data/features').MonthlyClubChampion | null;
+}> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'creator_wars'), orderBy('points', 'desc'), limit(20))
+    );
+    const standings: Array<{ clubId: FighterId; points: number; weekKey: string }> = [];
+    let prevChampion: import('../data/features').MonthlyClubChampion | null = null;
+    for (const d of snap.docs) {
+      const data = d.data();
+      const clubId = String(data.clubId || d.id) as FighterId;
+      const curPoints = clampInt(data.points, 0, 99999999, 0);
+      standings.push({
+        clubId,
+        points: data.weekKey === monthKey ? curPoints : 0,
+        weekKey: typeof data.weekKey === 'string' ? data.weekKey : monthKey,
+      });
+      if (prevMonthKey) {
+        const prevPts =
+          data.weekKey === prevMonthKey
+            ? curPoints
+            : data.prevPeriodKey === prevMonthKey
+              ? clampInt(data.prevPoints, 0, 99999999, 0)
+              : 0;
+        if (prevPts > 0 && (!prevChampion || prevPts > prevChampion.points)) {
+          prevChampion = {
+            clubId,
+            monthKey: prevMonthKey,
+            points: prevPts,
+          };
+        }
+      }
+    }
+    standings.sort((a, b) => b.points - a.points);
+    return { standings, prevChampion };
+  } catch {
+    return { standings: [], prevChampion: null };
+  }
+}
+
+export async function addCreatorWarPoints(
+  user: User,
+  clubId: FighterId,
+  delta: number,
+  monthKey: string
+): Promise<void> {
+  if (!user.emailVerified) return;
+  const safeDelta = Math.max(1, Math.min(50, Math.floor(delta)));
+  const safeClub = String(clubId).toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 40);
+  if (safeClub.length < 2) return;
+  const ref = doc(db, 'creator_wars', safeClub);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        clubId: safeClub,
+        weekKey: monthKey,
+        points: safeDelta,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const data = snap.data();
+      const sameMonth = data.weekKey === monthKey;
+      if (sameMonth) {
+        const nextPoints = clampInt(data.points, 0, 99999999, 0) + safeDelta;
+        await updateDoc(ref, {
+          weekKey: monthKey,
+          points: nextPoints,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const rawPrevKey = typeof data.weekKey === 'string' ? data.weekKey : '';
+        const prevKey = /^\d{4}-(W)?\d{2}$/.test(rawPrevKey) ? rawPrevKey : monthKey;
+        const prevPts = clampInt(data.points, 0, 99999999, 0);
+        await updateDoc(ref, {
+          weekKey: monthKey,
+          points: safeDelta,
+          prevPeriodKey: prevKey,
+          prevPoints: prevPts,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal if offline
+  }
+}
+
+export async function recordMonthlyClubWinner(
+  user: User,
+  champion: MonthlyClubChampion
+): Promise<void> {
+  if (!user.emailVerified) return;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(champion.monthKey)) return;
+  const safeClub = String(champion.clubId).toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 40);
+  if (safeClub.length < 2 || champion.points <= 0) return;
+  const year = Number(champion.monthKey.slice(0, 4));
+  const ref = doc(db, 'club_year_history', champion.monthKey);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) return;
+    await setDoc(ref, {
+      monthKey: champion.monthKey,
+      year,
+      winnerClubId: safeClub,
+      winnerPoints: clampInt(champion.points, 1, 99999999, 1),
+      recordedAt: serverTimestamp(),
+    });
+  } catch {
+    // Immutable doc may already exist from another player
+  }
+}
+
+export async function fetchClubYearHistory(year: number): Promise<ClubYearHistoryEntry[]> {
+  const safeYear = Math.max(2024, Math.min(2100, Math.floor(year)));
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'club_year_history'),
+        where('year', '==', safeYear),
+        limit(12)
+      )
+    );
+    const items: ClubYearHistoryEntry[] = snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        monthKey: typeof data.monthKey === 'string' ? data.monthKey : d.id,
+        year: clampInt(data.year, 2024, 2100, safeYear),
+        winnerClubId: String(data.winnerClubId || 'sourav_joshi') as FighterId,
+        winnerPoints: clampInt(data.winnerPoints, 0, 99999999, 0),
+      };
+    });
+    items.sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export async function updateUserPresence(user: User): Promise<void> {
+  if (!user.emailVerified) return;
+  const ref = doc(db, 'presence', user.uid);
+  try {
+    await setDoc(ref, {
+      uid: user.uid,
+      lastActiveMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function fetchFriendsPresence(
+  uids: string[]
+): Promise<Record<string, number>> {
+  const cleanUids = Array.from(
+    new Set(uids.map((u) => u.replace(/[^a-zA-Z0-9_-]/g, '')).filter(Boolean))
+  ).slice(0, 40);
+  if (cleanUids.length === 0) return {};
+  const result: Record<string, number> = {};
+  await Promise.all(
+    cleanUids.map(async (uid) => {
+      try {
+        const snap = await getDoc(doc(db, 'presence', uid));
+        if (snap.exists()) {
+          const ms = snap.data().lastActiveMs;
+          if (typeof ms === 'number' && Number.isFinite(ms)) {
+            result[uid] = ms;
+          }
+        }
+      } catch {
+        // Ignore individual presence fetch errors
+      }
+    })
+  );
+  return result;
+}
+
+function toTimestampMs(val: unknown): number {
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toMillis' in val &&
+    typeof (val as { toMillis: () => number }).toMillis === 'function'
+  ) {
+    try {
+      return (val as { toMillis: () => number }).toMillis();
+    } catch {
+      return Date.now();
+    }
+  }
+  return Date.now();
+}
+
+export function subscribeFriendRequests(
+  user: User,
+  onData: (requests: FriendRequestRecord[]) => void
+): () => void {
+  if (!user.emailVerified) {
+    onData([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'friend_requests'),
+    where('participants', 'array-contains', user.uid),
+    limit(60)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows: FriendRequestRecord[] = snap.docs.map((d) => {
+        const data = d.data();
+        const rawStatus = String(data.status || 'pending');
+        const status: FriendRequestStatus =
+          rawStatus === 'accepted' || rawStatus === 'declined' ? rawStatus : 'pending';
+        return {
+          id: String(data.id || d.id),
+          fromUid: String(data.fromUid || ''),
+          fromHandle: typeof data.fromHandle === 'string' ? data.fromHandle : 'Player',
+          fromAvatar: (data.fromAvatar as FighterId) || 'sourav_joshi',
+          toUid: String(data.toUid || ''),
+          toHandle: typeof data.toHandle === 'string' ? data.toHandle : 'Player',
+          toAvatar: (data.toAvatar as FighterId) || 'sourav_joshi',
+          participants: Array.isArray(data.participants)
+            ? data.participants.map((p) => String(p))
+            : [],
+          status,
+          createdAtMs: toTimestampMs(data.createdAt),
+          updatedAtMs: toTimestampMs(data.updatedAt),
+        };
+      });
+      rows.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onData(rows);
+    },
+    (error) => {
+      void error;
+      onData([]);
+    }
+  );
+}
+
+export async function sendFriendRequest(
+  user: User,
+  fromHandle: string,
+  fromAvatar: FighterId,
+  target: { uid: string; handle: string; avatarFighterId: FighterId }
+): Promise<'sent' | 'already_pending' | 'already_friends' | 'error'> {
+  if (!user.emailVerified || !target.uid || target.uid === user.uid) return 'error';
+  const pairId = buildFriendPairId(user.uid, target.uid);
+  const ref = doc(db, 'friend_requests', pairId);
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      const st = existing.data().status;
+      if (st === 'accepted') return 'already_friends';
+      if (st === 'pending') return 'already_pending';
+      await deleteDoc(ref);
+    }
+    const sortedParticipants =
+      user.uid < target.uid ? [user.uid, target.uid] : [target.uid, user.uid];
+    await setDoc(ref, {
+      id: pairId,
+      fromUid: user.uid,
+      fromHandle: fromHandle.replace(/[^a-zA-Z0-9\s]/g, '').trim().slice(0, 24) || 'Player',
+      fromAvatar: String(fromAvatar || 'sourav_joshi').slice(0, 40),
+      toUid: target.uid,
+      toHandle: target.handle.replace(/[^a-zA-Z0-9\s]/g, '').trim().slice(0, 24) || 'Player',
+      toAvatar: String(target.avatarFighterId || 'sourav_joshi').slice(0, 40),
+      participants: sortedParticipants,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return 'sent';
+  } catch {
+    return 'error';
+  }
+}
+
+export async function respondFriendRequest(
+  user: User,
+  pairId: string,
+  status: 'accepted' | 'declined'
+): Promise<boolean> {
+  if (!user.emailVerified || !pairId) return false;
+  const ref = doc(db, 'friend_requests', pairId);
+  try {
+    await updateDoc(ref, {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function removeFriendRequestOrFriend(
+  user: User,
+  pairId: string
+): Promise<boolean> {
+  if (!user.emailVerified || !pairId) return false;
+  const ref = doc(db, 'friend_requests', pairId);
+  try {
+    await deleteDoc(ref);
+    return true;
+  } catch {
+    return false;
+  }
+}

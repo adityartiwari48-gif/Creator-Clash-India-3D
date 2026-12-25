@@ -81,12 +81,10 @@ class MultiplayerClient {
           this.p2pRoom.cleanup(false);
           return;
         }
-        // WebRTC P2P won the race — silently leave the backup relay room if any
+        // WebRTC P2P won the race — silently leave ONLY the backup server relay room (never send leave_room over P2P!)
         if (this.relayHostedActive) {
           this.relayHostedActive = false;
-          if (this.ws?.readyState === WebSocket.OPEN || (this.httpActive && this.httpClientId)) {
-            this.sendNow({ type: 'leave_room' });
-          }
+          this.sendRelayOnly({ type: 'leave_room' });
         }
         this.pendingRelayJoin = null;
         this.p2pSessionActive = true;
@@ -583,6 +581,24 @@ class MultiplayerClient {
     }
   }
 
+  private sendRelayOnly(payload: Record<string, unknown>): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+      return;
+    }
+    if (this.httpActive && this.httpClientId) {
+      void fetch('/api/online/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify({ clientId: this.httpClientId, message: payload }),
+      }).catch(() => {
+        // ignore relay cleanup errors
+      });
+    }
+  }
+
   private sendNow(payload: Record<string, unknown>): void {
     if (this.p2pRoom.isOpen()) {
       this.p2pRoom.send(payload);
@@ -727,7 +743,7 @@ class MultiplayerClient {
 
   public cancelFind(): void {
     if (this.ws?.readyState === WebSocket.OPEN || (this.httpActive && this.httpClientId)) {
-      this.sendNow({ type: 'cancel_find' });
+      this.sendRelayOnly({ type: 'cancel_find' });
     } else {
       this.pendingQueue = this.pendingQueue.filter((m) => m.type !== 'find_match');
     }
@@ -742,7 +758,7 @@ class MultiplayerClient {
     }
     this.resetP2p(true);
     if (this.ws?.readyState === WebSocket.OPEN || (this.httpActive && this.httpClientId)) {
-      this.sendNow({ type: 'leave_room' });
+      this.sendRelayOnly({ type: 'leave_room' });
     } else {
       this.pendingQueue = this.pendingQueue.filter(
         (m) => m.type !== 'host_room' && m.type !== 'join_room'

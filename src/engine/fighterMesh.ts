@@ -1488,15 +1488,83 @@ export function animateFighterRig(
     lShX = 0.5;
     rShX = -0.4;
   } else if (action === 'victory') {
-    const cheer = Math.abs(Math.sin(elapsed * 5.2));
-    bodyY = cheer * 0.14;
-    torsoX = -0.08;
-    lShX = -2.55 + Math.sin(elapsed * 7) * 0.18;
-    rShX = -2.55 - Math.sin(elapsed * 7) * 0.18;
-    lShZ = -0.38;
-    rShZ = 0.38;
-    lElX = -0.25;
-    rElX = -0.25;
+    const style = ((victoryStyle % 6) + 6) % 6;
+    if (style === 0) {
+      // Champion double-fist bounce cheer
+      const cheer = Math.abs(Math.sin(elapsed * 5.2));
+      bodyY = cheer * 0.14;
+      torsoX = -0.08;
+      lShX = -2.55 + Math.sin(elapsed * 7) * 0.18;
+      rShX = -2.55 - Math.sin(elapsed * 7) * 0.18;
+      lShZ = -0.38;
+      rShZ = 0.38;
+      lElX = -0.25;
+      rElX = -0.25;
+    } else if (style === 1) {
+      // Confident arms-crossed hero nod
+      bodyY = Math.sin(elapsed * 2.8) * 0.02;
+      torsoX = -0.05 + Math.sin(elapsed * 3.6) * 0.04;
+      torsoY = -0.18;
+      lShX = -1.05;
+      rShX = -1.05;
+      lShZ = 0.42;
+      rShZ = -0.42;
+      lElX = -1.45;
+      rElX = -1.45;
+    } else if (style === 2) {
+      // One-arm sky salute / crowd hype
+      bodyY = Math.abs(Math.sin(elapsed * 4.2)) * 0.08;
+      torsoX = -0.12;
+      torsoY = 0.22;
+      rShX = -2.85 + Math.sin(elapsed * 6.5) * 0.14;
+      rShZ = 0.36;
+      rElX = -0.15;
+      lShX = -0.95;
+      lShZ = 0.45;
+      lElX = -1.25;
+    } else if (style === 3) {
+      // Wide power flex pose
+      bodyY = -0.03 + Math.sin(elapsed * 3.4) * 0.03;
+      torsoX = -0.14;
+      lShX = -1.2;
+      rShX = -1.2;
+      lShZ = -1.05;
+      rShZ = 1.05;
+      lElX = -1.65 + Math.sin(elapsed * 6) * 0.12;
+      rElX = -1.65 - Math.sin(elapsed * 6) * 0.12;
+      lHipX = -0.16;
+      rHipX = 0.12;
+    } else if (style === 4) {
+      // Desi Bhangra Dance
+      const beat = Math.sin(elapsed * 8.4);
+      const hop = Math.abs(Math.sin(elapsed * 8.4));
+      bodyY = hop * 0.16;
+      torsoX = -0.06;
+      torsoY = beat * 0.26;
+      lShX = -2.65 + beat * 0.36;
+      rShX = -2.65 - beat * 0.36;
+      lShZ = -0.48 + beat * 0.2;
+      rShZ = 0.48 + beat * 0.2;
+      lElX = -0.55 - beat * 0.25;
+      rElX = -0.55 + beat * 0.25;
+      lHipX = -Math.max(0, beat) * 0.36;
+      rHipX = -Math.max(0, -beat) * 0.36;
+      lKneeX = Math.max(0, beat) * 0.55;
+      rKneeX = Math.max(0, -beat) * 0.55;
+    } else {
+      // Mic Drop Bounce
+      const cycle = (elapsed * 1.1) % 1;
+      const drop = cycle > 0.45 ? Math.min(1, (cycle - 0.45) / 0.16) : 0;
+      bodyY = Math.abs(Math.sin(elapsed * 4.5)) * 0.06;
+      torsoX = -0.06 + drop * 0.14;
+      torsoY = Math.sin(elapsed * 2.2) * 0.24;
+      rShX = THREE.MathUtils.lerp(-2.55, -0.45, drop);
+      rShZ = THREE.MathUtils.lerp(0.32, 0.16, drop);
+      rElX = THREE.MathUtils.lerp(-0.35, -0.1, drop);
+      lShX = -0.95;
+      lShZ = 0.36;
+      lElX = -1.2;
+    }
   }
 
   rig.bodyPivot.position.y = THREE.MathUtils.lerp(rig.bodyPivot.position.y, bodyY, blend);

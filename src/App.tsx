@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AIDifficulty,
   ActiveMissionRun,
@@ -41,6 +41,7 @@ import {
   queuePreloadAvaturnGlbs,
 } from './engine/avaturnRig';
 import { LoadingSplashScreen } from './components/LoadingSplashScreen';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { preloadAllFighterPortraits } from './utils/facePortrait';
 import { TitleScreen } from './components/TitleScreen';
 import { CharacterSelectScreen } from './components/CharacterSelectScreen';
@@ -58,6 +59,28 @@ import {
   recordQuestStat,
   saveQuestSave,
 } from './data/quests';
+import {
+  EngagementSaveData,
+  WEEKLY_CHALLENGES,
+  WEEKLY_COMPLETION_CHEST_COINS,
+  WEEKLY_COMPLETION_CHEST_XP,
+  WeeklyChallengeDef,
+  getDailyRivalBounty,
+  getHappyHourStatus,
+  getWeekendEventStatus,
+  getWeeklyClaimableCount,
+  getWinStreakBonusCoins,
+  loadEngagementSave,
+  recordWeeklyStat,
+  saveEngagementSave,
+} from './data/engagement';
+import {
+  HIT_EFFECTS,
+  ShopEffectsSaveState,
+  getHitEffectById,
+  loadShopEffectsSave,
+  saveShopEffectsSave,
+} from './data/shopEffects';
 import { TrophyShelfModal } from './components/TrophyShelfModal';
 import { TournamentModal } from './components/TournamentModal';
 import { PauseMenuModal, PauseMenuTab } from './components/PauseMenuModal';
@@ -69,6 +92,36 @@ import { RateUsModal } from './components/RateUsModal';
 import { AboutOwnerModal } from './components/AboutOwnerModal';
 import { OwnerStatsModal } from './components/OwnerStatsModal';
 import { ProfileModal } from './components/ProfileModal';
+import { HubTab, ShopRewardsModal } from './components/ShopRewardsModal';
+import { FanClubsModal } from './components/FanClubsModal';
+import { MonthlyClubResultModal } from './components/MonthlyClubResultModal';
+import {
+  BossEventDef,
+  FriendRequestRecord,
+  MetaSaveData,
+  MonthlyClubChampion,
+  SHOP_TITLES,
+  STREAK_REWARDS,
+  VICTORY_TAUNTS,
+  VictoryTauntId,
+  WheelSliceDef,
+  YEARLY_CLUB_PRIZES,
+  canClaimDailyStreak,
+  canSpinDailyWheel,
+  computeClubPointsReward,
+  computeMatchCoinReward,
+  computeYearlyClubStandings,
+  getClubName,
+  getCurrentSeasonInfo,
+  getCurrentWeekKey,
+  getNextStreakDay,
+  getPreviousMonthKey,
+  getSeasonBadge,
+  getTauntById,
+  loadLocalMetaSave,
+  sanitizeMetaSave,
+  saveLocalMetaSave,
+} from './data/features';
 import {
   MatchCategory,
   MatchRecord,
@@ -92,19 +145,35 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth } from './firebase/config';
 import {
   SavedRating,
+  addCreatorWarPoints,
   checkGoogleRedirectResult,
   fetchCloudMatchHistory,
+  fetchClubYearHistory,
+  fetchCreatorWarStandings,
+  fetchFriendsPresence,
   isOwnerAdmin,
+  loadCloudMetaSave,
   loadCloudRating,
   loadPlayerLeaderboardProfile,
   recordGuestLogin,
+  recordMonthlyClubWinner,
+  removeFriendRequestOrFriend,
+  resendVerificationEmail,
+  resetEmailPassword,
+  respondFriendRequest,
   saveCloudMatchRecord,
   saveCloudProgression,
+  saveCloudMetaSave,
+  sendFriendRequest,
+  signInWithEmail,
   signInWithGoogle,
   signInWithGoogleRedirect,
   signOutUser,
+  signUpWithEmail,
   submitCloudRating,
+  subscribeFriendRequests,
   syncUserProfileAndLoadProgression,
+  updateUserPresence,
   upsertLeaderboardProfile,
 } from './firebase/services';
 
@@ -112,6 +181,9 @@ const PROGRESSION_STORAGE_KEY = 'creator_clash_india_progression_v1';
 const SETTINGS_STORAGE_KEY = 'creator_clash_india_settings_v1';
 const AUTH_CHOICE_STORAGE_KEY = 'creator_clash_india_auth_choice_v1';
 const GUEST_RATING_STORAGE_KEY = 'creator_clash_india_guest_rating_v1';
+const SEEN_CLUB_MONTH_STORAGE_KEY = 'creator_clash_seen_club_month_v1';
+const SEEN_CLUB_YEAR_STORAGE_KEY = 'creator_clash_seen_club_year_v1';
+const MONTHLY_CLUB_WINNER_BONUS_COINS = 100;
 
 const DEFAULT_SETTINGS: GameSettings = {
   sfxVolume: 85,
@@ -155,7 +227,7 @@ const DEFAULT_PROGRESSION: ProgressionState = {
   useRubySparks: true,
   redDiamondSkinsEnabled: false,
   useTigersEyeTrail: true,
-  useEmeraldAura: true,
+  useEmeraldAura: false,
   unlockedTitles: [],
   equippedTitle: null,
   unlockedBonusTrophies: [],
@@ -309,6 +381,9 @@ export default function App() {
     }
   });
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [verifyBannerDismissed, setVerifyBannerDismissed] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyStatusMsg, setVerifyStatusMsg] = useState<string | null>(null);
   const [showRateUs, setShowRateUs] = useState(false);
   const [showAboutOwner, setShowAboutOwner] = useState(false);
   const [showOwnerStats, setShowOwnerStats] = useState(false);
@@ -324,17 +399,105 @@ export default function App() {
   const [activeDailyFight, setActiveDailyFight] = useState<DailyFightMatchup | null>(null);
   const activeDailyFightRef = useRef<DailyFightMatchup | null>(null);
   activeDailyFightRef.current = activeDailyFight;
-  const questClaimableCount = getClaimableRewardCount(questData);
+  const [metaData, setMetaData] = useState<MetaSaveData>(() => loadLocalMetaSave('guest'));
+  const metaDataRef = useRef<MetaSaveData>(metaData);
+  metaDataRef.current = metaData;
+  const [showShopHub, setShowShopHub] = useState(false);
+  const [shopHubInitialTab, setShopHubInitialTab] = useState<HubTab>('shop');
+  const [showFanClubs, setShowFanClubs] = useState(false);
+  const [monthlyWinner, setMonthlyWinner] = useState<MonthlyClubChampion | null>(null);
+  const fetchedClubMonthRef = useRef<string | null>(null);
+  const [monthlyClubResult, setMonthlyClubResult] = useState<{
+    champion: MonthlyClubChampion;
+    playerWon: boolean;
+    bonusJustAwarded: boolean;
+  } | null>(null);
+  const [yearlyClubReward, setYearlyClubReward] = useState<{
+    year: number;
+    rank: 1 | 2 | 3;
+    clubId: FighterId;
+    prizeCoins: number;
+  } | null>(null);
+  const [friendRequests, setFriendRequests] = useState<FriendRequestRecord[]>([]);
+  const [friendsPresence, setFriendsPresence] = useState<Record<string, number>>({});
+  const [cloudMetaLoadedUid, setCloudMetaLoadedUid] = useState<string | null>(null);
+  const checkedClubYearRef = useRef<string | null>(null);
+  const [lastMatchCoinReward, setLastMatchCoinReward] = useState(0);
+  const [engagementData, setEngagementData] = useState<EngagementSaveData>(() =>
+    loadEngagementSave('guest')
+  );
+  const engagementDataRef = useRef<EngagementSaveData>(engagementData);
+  engagementDataRef.current = engagementData;
+  const [fxState, setFxState] = useState<ShopEffectsSaveState>(() =>
+    loadShopEffectsSave('guest')
+  );
+  const fxStateRef = useRef<ShopEffectsSaveState>(fxState);
+  fxStateRef.current = fxState;
+  const activeBossEventRef = useRef<BossEventDef | null>(null);
+  const dailyRewardReady = canClaimDailyStreak(metaData) || canSpinDailyWheel(metaData);
+  const questClaimableCount =
+    getClaimableRewardCount(questData) + getWeeklyClaimableCount(engagementData);
   const playerLevelInfo = getLevelInfo(questData.totalXp);
 
-  const trackQuestStat = useCallback((stat: QuestStatKey, amount = 1) => {
+  const persistEngagementData = useCallback(
+    (updater: (prev: EngagementSaveData) => EngagementSaveData) => {
+      const uid = authUserRef.current?.uid || 'guest';
+      setEngagementData((prev) => {
+        const next = updater(prev);
+        engagementDataRef.current = next;
+        saveEngagementSave(uid, next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const persistFxState = useCallback(
+    (updater: (prev: ShopEffectsSaveState) => ShopEffectsSaveState) => {
+      const uid = authUserRef.current?.uid || 'guest';
+      setFxState((prev) => {
+        const next = updater(prev);
+        fxStateRef.current = next;
+        saveShopEffectsSave(uid, next);
+        engineRef.current?.setPlayerHitEffect(getHitEffectById(next.equippedHitId));
+        return next;
+      });
+    },
+    []
+  );
+
+  const persistMetaData = useCallback((updater: (prev: MetaSaveData) => MetaSaveData) => {
     const uid = authUserRef.current?.uid || 'guest';
-    setQuestData((prev) => {
-      const next = recordQuestStat(prev, stat, amount);
-      saveQuestSave(uid, next);
+    setMetaData((prev) => {
+      const next = sanitizeMetaSave(updater(prev));
+      metaDataRef.current = next;
+      saveLocalMetaSave(uid, next);
+      const activeUser = authUserRef.current;
+      if (activeUser && activeUser.emailVerified) {
+        void saveCloudMetaSave(activeUser, next).catch(() => {
+          // non-fatal
+        });
+      }
       return next;
     });
   }, []);
+
+  const trackQuestStat = useCallback(
+    (stat: QuestStatKey, amount = 1) => {
+      const uid = authUserRef.current?.uid || 'guest';
+      setQuestData((prev) => {
+        const next = recordQuestStat(prev, stat, amount);
+        saveQuestSave(uid, next);
+        return next;
+      });
+      if (stat === 'win' || stat === 'super' || stat === 'hit' || stat === 'combo5') {
+        persistEngagementData((prev) => recordWeeklyStat(prev, stat, amount));
+      } else if (stat === 'sweep' || stat === 'uppercut' || stat === 'air_attack') {
+        persistEngagementData((prev) => recordWeeklyStat(prev, 'special', amount));
+      }
+    },
+    [persistEngagementData]
+  );
 
   const applyQuestReward = useCallback(
     (item: QuestDefinition, kind: 'daily' | 'achievement') => {
@@ -405,6 +568,23 @@ export default function App() {
     [localPlayerIndex, showReactionBanner]
   );
   const ownerAccess = isOwnerAdmin(authUser);
+  const effectiveOwnedHitIds = useMemo(
+    () => (ownerAccess ? HIT_EFFECTS.map((h) => h.id) : fxState.ownedHitIds),
+    [ownerAccess, fxState.ownedHitIds]
+  );
+  const effectiveMetaData = useMemo<MetaSaveData>(() => {
+    if (!ownerAccess) return metaData;
+    return {
+      ...metaData,
+      coins: 999999,
+      ownedShopTitles: Array.from(
+        new Set([...metaData.ownedShopTitles, ...SHOP_TITLES.map((t) => t.id)])
+      ),
+      ownedTaunts: Array.from(
+        new Set([...metaData.ownedTaunts, ...VICTORY_TAUNTS.map((t) => t.id)])
+      ),
+    };
+  }, [ownerAccess, metaData]);
   const [savedRating, setSavedRating] = useState<SavedRating | null>(() => {
     try {
       const raw = localStorage.getItem(GUEST_RATING_STORAGE_KEY);
@@ -420,8 +600,26 @@ export default function App() {
   missionRunRef.current = missionRun;
   const tournamentRunRef = useRef<ActiveTournamentRun | null>(tournamentRun);
   tournamentRunRef.current = tournamentRun;
+  const effectiveProgression = useMemo<ProgressionState>(() => {
+    if (!ownerAccess) return progression;
+    return {
+      ...progression,
+      unlockedSilver: true,
+      unlockedGold: true,
+      unlockedDiamond: true,
+      unlockedRuby: true,
+      unlockedRedDiamond: true,
+      unlockedTigersEye: true,
+      unlockedEmeraldCrown: true,
+      unlockedTitles: Array.from(
+        new Set([...(progression.unlockedTitles || []), ...SHOP_TITLES.map((t) => t.name)])
+      ),
+    };
+  }, [ownerAccess, progression]);
   const progressionRef = useRef<ProgressionState>(progression);
   progressionRef.current = progression;
+  const effectiveProgressionRef = useRef<ProgressionState>(effectiveProgression);
+  effectiveProgressionRef.current = effectiveProgression;
   const screenRef = useRef<GameScreen>(screen);
   screenRef.current = screen;
   const showPauseMenuRef = useRef<boolean>(showPauseMenu);
@@ -457,6 +655,225 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!authReady) return;
+    const prevMonthKey = getPreviousMonthKey();
+    if (fetchedClubMonthRef.current === prevMonthKey) return;
+    fetchedClubMonthRef.current = prevMonthKey;
+    const monthNow = getCurrentSeasonInfo().seasonKey;
+    let cancelled = false;
+    void fetchCreatorWarStandings(monthNow, prevMonthKey)
+      .then(({ prevChampion }) => {
+        if (cancelled) {
+          fetchedClubMonthRef.current = null;
+          return;
+        }
+        // Always replace any older month's winner with the strictly previous month's winner (or null)
+        setMonthlyWinner(prevChampion);
+        const activeUser = authUserRef.current;
+        if (prevChampion && activeUser && activeUser.emailVerified) {
+          void recordMonthlyClubWinner(activeUser, prevChampion);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          fetchedClubMonthRef.current = null;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady]);
+
+  // Archive monthly champion once user finishes signing in if fetch ran earlier
+  useEffect(() => {
+    if (!monthlyWinner || !authUser || !authUser.emailVerified) return;
+    void recordMonthlyClubWinner(authUser, monthlyWinner);
+  }, [monthlyWinner, authUser]);
+
+  // Presence heartbeat for signed-in verified users (Online / Offline friend status)
+  useEffect(() => {
+    if (!authUser || !authUser.emailVerified) return;
+    const sendBeat = () => {
+      if (document.visibilityState === 'hidden') return;
+      void updateUserPresence(authUser);
+    };
+    sendBeat();
+    const interval = window.setInterval(sendBeat, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') sendBeat();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [authUser]);
+
+  // Live friend requests & accepted friends list
+  useEffect(() => {
+    if (!authUser || !authUser.emailVerified) {
+      setFriendRequests([]);
+      setFriendsPresence({});
+      return;
+    }
+    return subscribeFriendRequests(authUser, (rows) => {
+      setFriendRequests(rows);
+    });
+  }, [authUser]);
+
+  const refreshFriendsPresence = useCallback(() => {
+    const activeUid = authUserRef.current?.uid;
+    if (!activeUid) return;
+    const acceptedUids = friendRequests
+      .filter((r) => r.status === 'accepted')
+      .map((r) => (r.fromUid === activeUid ? r.toUid : r.fromUid));
+    if (acceptedUids.length === 0) return;
+    void fetchFriendsPresence(acceptedUids).then((map) => {
+      setFriendsPresence((prev) => ({ ...prev, ...map }));
+    });
+  }, [friendRequests]);
+
+  useEffect(() => {
+    if (!showProfileModal || !authUser || !authUser.emailVerified) return;
+    refreshFriendsPresence();
+  }, [showProfileModal, authUser, refreshFriendsPresence]);
+
+  // One-time year-end club reward payout (#1 = 5000, #2 = 3000, #3 = 1500 coins) — automatic for top 3 clubs
+  useEffect(() => {
+    if (
+      screen !== 'title' ||
+      bootLoading ||
+      !authReady ||
+      showAuthModal ||
+      showFanClubs ||
+      showProfileModal ||
+      showShopHub ||
+      monthlyClubResult ||
+      yearlyClubReward
+    ) {
+      return;
+    }
+    const needsCloudMeta = Boolean(authUser && authUser.emailVerified);
+    if (needsCloudMeta && cloudMetaLoadedUid !== authUser?.uid) return;
+    const prevYear = new Date().getFullYear() - 1;
+    const accountKey = authUser?.uid || 'guest';
+    const checkToken = `${accountKey}:${prevYear}`;
+    if (checkedClubYearRef.current === checkToken) return;
+    const myClubId = metaDataRef.current.clubId;
+    if (!myClubId) return;
+    const storageKey = `${SEEN_CLUB_YEAR_STORAGE_KEY}_${accountKey}`;
+    try {
+      if (localStorage.getItem(storageKey) === String(prevYear)) {
+        checkedClubYearRef.current = checkToken;
+        return;
+      }
+    } catch {
+      return;
+    }
+    checkedClubYearRef.current = checkToken;
+    let cancelled = false;
+    void fetchClubYearHistory(prevYear).then((entries) => {
+      if (cancelled || entries.length === 0) return;
+      const ranked = computeYearlyClubStandings(entries);
+      const idx = ranked.findIndex((c) => c.clubId === myClubId && c.monthsWon > 0);
+      try {
+        localStorage.setItem(storageKey, String(prevYear));
+      } catch {
+        // ignore storage errors
+      }
+      if (idx >= 0 && idx < YEARLY_CLUB_PRIZES.length) {
+        const prizeCoins = YEARLY_CLUB_PRIZES[idx];
+        persistMetaData((prev) => ({
+          ...prev,
+          coins: prev.coins + prizeCoins,
+        }));
+        soundManager.playUnlockFanfare('gold');
+        setYearlyClubReward({
+          year: prevYear,
+          rank: (idx + 1) as 1 | 2 | 3,
+          clubId: myClubId,
+          prizeCoins,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    screen,
+    bootLoading,
+    authReady,
+    authUser,
+    cloudMetaLoadedUid,
+    metaData.clubId,
+    showAuthModal,
+    showFanClubs,
+    showProfileModal,
+    showShopHub,
+    monthlyClubResult,
+    yearlyClubReward,
+    persistMetaData,
+  ]);
+
+  // One-time monthly club winner payout — ONLY #1 club gets automatic +100 coin prize (no 2nd/3rd monthly prizes)
+  useEffect(() => {
+    if (
+      screen !== 'title' ||
+      bootLoading ||
+      !authReady ||
+      showAuthModal ||
+      showFanClubs ||
+      showProfileModal ||
+      showShopHub ||
+      monthlyClubResult ||
+      !monthlyWinner
+    ) {
+      return;
+    }
+    const needsCloudMeta = Boolean(authUser && authUser.emailVerified);
+    if (needsCloudMeta && cloudMetaLoadedUid !== authUser?.uid) return;
+    const prevMonthKey = getPreviousMonthKey();
+    if (monthlyWinner.monthKey !== prevMonthKey) return;
+    const accountKey = authUser?.uid || 'guest';
+    const storageKey = `${SEEN_CLUB_MONTH_STORAGE_KEY}_${accountKey}`;
+    try {
+      if (localStorage.getItem(storageKey) === prevMonthKey) {
+        return;
+      }
+      localStorage.setItem(storageKey, prevMonthKey);
+    } catch {
+      return;
+    }
+    const playerWon = metaDataRef.current.clubId === monthlyWinner.clubId;
+    if (playerWon) {
+      persistMetaData((prev) => ({
+        ...prev,
+        coins: prev.coins + MONTHLY_CLUB_WINNER_BONUS_COINS,
+      }));
+      soundManager.playUnlockFanfare('gold');
+    }
+    setMonthlyClubResult({
+      champion: monthlyWinner,
+      playerWon,
+      bonusJustAwarded: playerWon,
+    });
+  }, [
+    screen,
+    bootLoading,
+    authReady,
+    authUser,
+    cloudMetaLoadedUid,
+    metaData.clubId,
+    showAuthModal,
+    showFanClubs,
+    showProfileModal,
+    showShopHub,
+    monthlyClubResult,
+    monthlyWinner,
+    persistMetaData,
+  ]);
+
+  useEffect(() => {
     if (!ENABLE_SIGN_IN) return;
     let disposed = false;
     // Safeguard: never let slow/blocked Firebase Auth keep the welcome auth screen frozen
@@ -468,7 +885,10 @@ export default function App() {
       setAuthUser(user);
       setAuthReady(true);
       try {
-        localStorage.setItem(AUTH_CHOICE_STORAGE_KEY, 'google');
+        const provider = user.providerData.some((p) => p.providerId === 'google.com')
+          ? 'google'
+          : 'email';
+        localStorage.setItem(AUTH_CHOICE_STORAGE_KEY, provider);
       } catch {
         // ignore
       }
@@ -479,7 +899,55 @@ export default function App() {
       playerProfileRef.current = localProf;
       setMatchHistory(loadLocalMatchHistory(user.uid));
       setQuestData(loadQuestSave(user.uid));
+      setEngagementData(loadEngagementSave(user.uid));
+      const userFx = loadShopEffectsSave(user.uid);
+      setFxState(userFx);
+      fxStateRef.current = userFx;
+      engineRef.current?.setPlayerHitEffect(getHitEffectById(userFx.equippedHitId));
+      const localMeta = loadLocalMetaSave(user.uid);
+      setMetaData(localMeta);
+      metaDataRef.current = localMeta;
+      engineRef.current?.setVictoryTauntStyle(getTauntById(localMeta.equippedTauntId).styleIndex);
       if (user.emailVerified) {
+        void loadCloudMetaSave(user).then((remoteMeta) => {
+          if (disposed) return;
+          if (!remoteMeta) {
+            setCloudMetaLoadedUid(user.uid);
+            return;
+          }
+          const mergedMeta = sanitizeMetaSave({
+            ...localMeta,
+            ...remoteMeta,
+            coins: Math.max(localMeta.coins, remoteMeta.coins ?? 0),
+            ownedTaunts: Array.from(new Set([...(localMeta.ownedTaunts || []), ...(remoteMeta.ownedTaunts || [])])),
+            ownedShopTitles: Array.from(new Set([...(localMeta.ownedShopTitles || []), ...(remoteMeta.ownedShopTitles || [])])),
+            seasonBadges: Array.from(new Set([...(localMeta.seasonBadges || []), ...(remoteMeta.seasonBadges || [])])),
+            bossWins: Math.max(localMeta.bossWins, remoteMeta.bossWins ?? 0),
+          });
+          const curSeason = getCurrentSeasonInfo();
+          if (mergedMeta.seasonKey !== curSeason.seasonKey) {
+            const earned = getSeasonBadge(localProf.bestRp);
+            mergedMeta.seasonBadges = Array.from(
+              new Set([...mergedMeta.seasonBadges, `${mergedMeta.seasonKey}: ${earned.emoji} ${earned.label}`])
+            );
+            mergedMeta.seasonKey = curSeason.seasonKey;
+            const softRp =
+              localProf.rp > 1000
+                ? 1000 + Math.round((localProf.rp - 1000) * 0.5)
+                : localProf.rp;
+            const resetProf: PlayerProfileData = { ...localProf, rp: softRp };
+            setPlayerProfile(resetProf);
+            playerProfileRef.current = resetProf;
+            saveLocalPlayerProfile(resetProf);
+          }
+          setMetaData(mergedMeta);
+          metaDataRef.current = mergedMeta;
+          saveLocalMetaSave(user.uid, mergedMeta);
+          engineRef.current?.setVictoryTauntStyle(getTauntById(mergedMeta.equippedTauntId).styleIndex);
+          setCloudMetaLoadedUid(user.uid);
+        }).catch(() => {
+          if (!disposed) setCloudMetaLoadedUid(user.uid);
+        });
         void syncUserProfileAndLoadProgression(user, progressionRef.current)
           .then((merged) => {
             if (disposed) return;
@@ -587,6 +1055,11 @@ export default function App() {
     playerProfileRef.current = localProf;
     setMatchHistory(loadLocalMatchHistory(user.uid));
     setQuestData(loadQuestSave(user.uid));
+    setEngagementData(loadEngagementSave(user.uid));
+    const userFx = loadShopEffectsSave(user.uid);
+    setFxState(userFx);
+    fxStateRef.current = userFx;
+    engineRef.current?.setPlayerHitEffect(getHitEffectById(userFx.equippedHitId));
     setAuthChoiceMade(true);
     setShowAuthModal(false);
     setAuthUser(user);
@@ -599,6 +1072,96 @@ export default function App() {
       // ignore
     }
     await signInWithGoogleRedirect();
+  }, []);
+
+  const finishAuthenticatedEntry = useCallback((user: User) => {
+    try {
+      localStorage.setItem(AUTH_CHOICE_STORAGE_KEY, 'email');
+    } catch {
+      // ignore
+    }
+    const localProf = loadLocalPlayerProfile(user.uid, user.displayName, user.email);
+    setPlayerProfile(localProf);
+    playerProfileRef.current = localProf;
+    setMatchHistory(loadLocalMatchHistory(user.uid));
+    setQuestData(loadQuestSave(user.uid));
+    setEngagementData(loadEngagementSave(user.uid));
+    const userFx = loadShopEffectsSave(user.uid);
+    setFxState(userFx);
+    fxStateRef.current = userFx;
+    engineRef.current?.setPlayerHitEffect(getHitEffectById(userFx.equippedHitId));
+    setAuthChoiceMade(true);
+    setShowAuthModal(false);
+    setAuthUser(user);
+  }, []);
+
+  const handleEmailSignIn = useCallback(
+    async (email: string, password: string) => {
+      const user = await signInWithEmail(email, password);
+      finishAuthenticatedEntry(user);
+    },
+    [finishAuthenticatedEntry]
+  );
+
+  const handleEmailSignUp = useCallback(
+    async (email: string, password: string, displayName: string) => {
+      const user = await signUpWithEmail(email, password, displayName);
+      finishAuthenticatedEntry(user);
+    },
+    [finishAuthenticatedEntry]
+  );
+
+  const handleResetPassword = useCallback(async (email: string) => {
+    await resetEmailPassword(email);
+  }, []);
+
+  const handleResendVerification = useCallback(async () => {
+    const activeUser = authUserRef.current;
+    if (!activeUser || activeUser.emailVerified) return;
+    setVerifyBusy(true);
+    setVerifyStatusMsg(null);
+    try {
+      await resendVerificationEmail(activeUser);
+      setVerifyStatusMsg('Link sent! Check inbox & spam.');
+    } catch {
+      setVerifyStatusMsg('Wait a moment before resending.');
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, []);
+
+  const handleRefreshVerification = useCallback(async () => {
+    const activeUser = authUserRef.current;
+    if (!activeUser) return;
+    setVerifyBusy(true);
+    setVerifyStatusMsg(null);
+    try {
+      await activeUser.reload();
+      const refreshed = auth.currentUser;
+      if (refreshed?.emailVerified) {
+        await refreshed.getIdToken(true);
+        setAuthUser(refreshed);
+        setVerifyBannerDismissed(true);
+        setVerifyStatusMsg(null);
+        void syncUserProfileAndLoadProgression(refreshed, progressionRef.current)
+          .then((merged) => {
+            setProgression(merged);
+            saveProgression(merged);
+          })
+          .catch(() => {
+            // logged cleanly
+          });
+        void upsertLeaderboardProfile(refreshed, playerProfileRef.current).catch(() => {
+          // non-fatal
+        });
+      } else {
+        setVerifyStatusMsg('Not verified yet. Open the link in your email.');
+      }
+    } catch {
+      setVerifyStatusMsg('Could not check right now. Try again.');
+    } finally {
+      setVerifyBusy(false);
+    }
   }, []);
 
   const handlePlayAsGuest = useCallback(() => {
@@ -628,7 +1191,15 @@ export default function App() {
     setAuthUser(null);
     setPlayerProfile(createDefaultProfile('guest', 'Guest', null));
     setQuestData(loadQuestSave('guest'));
+    setEngagementData(loadEngagementSave('guest'));
+    const guestFx = loadShopEffectsSave('guest');
+    setFxState(guestFx);
+    fxStateRef.current = guestFx;
+    engineRef.current?.setPlayerHitEffect(getHitEffectById(guestFx.equippedHitId));
     setMatchHistory(loadLocalMatchHistory('guest'));
+    const guestMeta = loadLocalMetaSave('guest');
+    setMetaData(guestMeta);
+    metaDataRef.current = guestMeta;
   }, []);
 
   const handleSaveProfile = useCallback(
@@ -711,13 +1282,102 @@ export default function App() {
         category = 'ranked';
         modeLabel = 'Daily Clash';
         opponentLabel = 'IMPOSSIBLE BOSS';
+      } else if (modeNow === 'boss_event') {
+        category = 'cpu';
+        modeLabel = 'Boss Event';
+        opponentLabel = activeBossEventRef.current?.bossTitle || 'WEEKLY BOSS';
       } else if (modeNow === 'mission') {
         category = 'cpu';
         modeLabel = 'Mission';
         opponentLabel = difficultyRef.current.toUpperCase();
       }
 
-      const rpDelta = computeRpDelta(category, localWon);
+      const happyHour = getHappyHourStatus();
+      const weekendBoost = getWeekendEventStatus();
+      const dailyBounty = getDailyRivalBounty();
+      const baseCoins = computeMatchCoinReward({
+        mode: modeNow,
+        won: localWon,
+        isBossEvent: modeNow === 'boss_event',
+        bossCoinReward: activeBossEventRef.current?.coinReward,
+      });
+      const curEng = engagementDataRef.current;
+      const isCleanSweep = localWon && myRounds >= 2 && oppRounds === 0;
+      const sweepBonus = isCleanSweep ? weekendBoost.sweepBonusCoins : 0;
+      const streakAfter = localWon ? curEng.currentWinStreak + 1 : 0;
+      const streakBonus = localWon ? getWinStreakBonusCoins(streakAfter) : 0;
+      const hitBounty =
+        localWon &&
+        oppFighter === dailyBounty.fighterId &&
+        curEng.dailyBountyClaimedDate !== dailyBounty.dateKey;
+      const bountyBonus = hitBounty ? dailyBounty.coinReward : 0;
+      const coinEarned =
+        Math.round(baseCoins * happyHour.coinMultiplier) +
+        sweepBonus +
+        streakBonus +
+        bountyBonus;
+      setLastMatchCoinReward(coinEarned);
+      const baseClubPts = computeClubPointsReward(modeNow, localWon);
+      const clubPtsEarned = Math.round(baseClubPts * happyHour.clubMultiplier);
+      const masteryGain = localWon ? 50 : 20;
+      persistEngagementData((prev) => ({
+        ...prev,
+        currentWinStreak: localWon ? prev.currentWinStreak + 1 : 0,
+        bestWinStreak: localWon
+          ? Math.max(prev.bestWinStreak, prev.currentWinStreak + 1)
+          : prev.bestWinStreak,
+        dailyBountyClaimedDate: hitBounty ? dailyBounty.dateKey : prev.dailyBountyClaimedDate,
+        clubWeeklyPoints: prev.clubWeeklyPoints + clubPtsEarned,
+        fighterMasteryXp: {
+          ...prev.fighterMasteryXp,
+          [myFighter]: (prev.fighterMasteryXp[myFighter] ?? 0) + masteryGain,
+        },
+      }));
+      const weekNow = getCurrentWeekKey();
+      const monthNow = getCurrentSeasonInfo().seasonKey;
+      const bossEvent = activeBossEventRef.current;
+
+      if (coinEarned > 0 || clubPtsEarned > 0 || (modeNow === 'boss_event' && localWon)) {
+        persistMetaData((prev) => {
+          const sameMonth = prev.clubWeekKey === monthNow;
+          const nextBossWins = modeNow === 'boss_event' && localWon ? prev.bossWins + 1 : prev.bossWins;
+          const nextLastBossWeek = modeNow === 'boss_event' && localWon ? weekNow : prev.lastBossWinWeek;
+          return {
+            ...prev,
+            coins: prev.coins + coinEarned,
+            clubWeekKey: monthNow,
+            clubPointsThisWeek: prev.clubId
+              ? (sameMonth ? prev.clubPointsThisWeek : 0) + clubPtsEarned
+              : prev.clubPointsThisWeek,
+            bossWins: nextBossWins,
+            lastBossWinWeek: nextLastBossWeek,
+          };
+        });
+        if (modeNow === 'boss_event' && localWon && bossEvent) {
+          const curProg = progressionRef.current;
+          const prevTitles = curProg.unlockedTitles || [];
+          if (!prevTitles.includes(bossEvent.rewardTitle)) {
+            const nextProg: ProgressionState = {
+              ...curProg,
+              unlockedTitles: [...prevTitles, bossEvent.rewardTitle],
+            };
+            setProgression(nextProg);
+            persistProgression(nextProg);
+          }
+          soundManager.playUnlockFanfare('diamond');
+        }
+        const activeUserForClub = authUserRef.current;
+        const myClubId = metaDataRef.current.clubId;
+        if (activeUserForClub && activeUserForClub.emailVerified && myClubId && clubPtsEarned > 0) {
+          void addCreatorWarPoints(activeUserForClub, myClubId, clubPtsEarned, monthNow);
+        }
+      }
+
+      const rawRpDelta = computeRpDelta(category, localWon);
+      const rpDelta =
+        localWon && rawRpDelta > 0
+          ? Math.round(rawRpDelta * weekendBoost.rpMultiplier)
+          : rawRpDelta;
       const nowMs = Date.now();
       const rec: MatchRecord = {
         id: `m_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
@@ -874,6 +1534,7 @@ export default function App() {
     });
     engine.bindKeySet(pressedCodesRef.current);
     engine.updateSettings(settings);
+    engine.setPlayerHitEffect(getHitEffectById(fxStateRef.current.equippedHitId));
     engineRef.current = engine;
     engine.showTitlePreview(
       getFighterById(p1Id),
@@ -963,13 +1624,13 @@ export default function App() {
 
   useEffect(() => {
     if (screen === 'title') {
-      engineRef.current?.showTitlePreview(p1, p2, arenaId, progression, !bootLoading);
+      engineRef.current?.showTitlePreview(p1, p2, arenaId, effectiveProgression, !bootLoading);
     } else if (screen === 'select') {
-      engineRef.current?.showMenuPreview(p1, p2, arenaId, progression);
+      engineRef.current?.showMenuPreview(p1, p2, arenaId, effectiveProgression);
     } else {
-      engineRef.current?.setProgression(progression);
+      engineRef.current?.setProgression(effectiveProgression);
     }
-  }, [screen, p1, p2, arenaId, progression, bootLoading]);
+  }, [screen, p1, p2, arenaId, effectiveProgression, bootLoading]);
 
   useEffect(() => {
     engineRef.current?.setMenuFaceZoom(faceZoom);
@@ -1138,8 +1799,10 @@ export default function App() {
       setShowPauseMenu(false);
       setNewlyUnlockedTier(null);
       setNewlyUnlockedTournamentReward(null);
+      setLastMatchCoinReward(0);
       setMatchMode(mode);
       setScreen('match');
+      engineRef.current?.setVictoryTauntStyle(getTauntById(metaDataRef.current.equippedTauntId).styleIndex);
       engineRef.current?.startMatch({
         arenaId: overrideArenaId || arenaId,
         p1: getFighterById(fighter1Id),
@@ -1148,7 +1811,7 @@ export default function App() {
         difficulty: diff,
         isBossFight,
         bossHpMultiplier,
-        progression: progressionRef.current,
+        progression: effectiveProgressionRef.current,
         onlineRole,
       });
       canvasContainerRef.current?.focus({ preventScroll: true });
@@ -1546,6 +2209,9 @@ export default function App() {
             showAboutOwner ||
             showOwnerStats ||
             showProfileModal ||
+            showShopHub ||
+            showFanClubs ||
+            Boolean(monthlyClubResult) ||
             (ENABLE_SIGN_IN &&
               (showAuthModal || (authReady && !authUser && !authChoiceMade))) ||
             onlineLobbyView !== null
@@ -1557,6 +2223,24 @@ export default function App() {
           isSignedIn={Boolean(authUser)}
           isOwnerAdmin={ownerAccess}
           showAuthControls={ENABLE_SIGN_IN}
+          coins={effectiveMetaData.coins}
+          infiniteCoins={ownerAccess}
+          dailyRewardReady={dailyRewardReady}
+          onOpenShopHub={(t) => {
+            setShopHubInitialTab(t ?? 'shop');
+            setShowShopHub(true);
+          }}
+          onOpenFanClubs={() => setShowFanClubs(true)}
+          monthlyWinner={monthlyWinner}
+          onOpenMonthlyWinner={() => {
+            if (!monthlyWinner) return;
+            const playerWon = metaDataRef.current.clubId === monthlyWinner.clubId;
+            setMonthlyClubResult({
+              champion: monthlyWinner,
+              playerWon,
+              bonusJustAwarded: false,
+            });
+          }}
           onStartMode={(selectedMode) => {
             setMatchMode(selectedMode);
             setScreen('select');
@@ -1569,6 +2253,10 @@ export default function App() {
           onOpenQuests={() => setShowQuests(true)}
           claimableQuestCount={questClaimableCount}
           playerLevel={playerLevelInfo.level}
+          winStreak={engagementData.currentWinStreak}
+          dailyBountyClaimed={
+            engagementData.dailyBountyClaimedDate === getDailyRivalBounty().dateKey
+          }
           onOpenTournament={() => setShowTournament(true)}
           onOpenTrophyShelf={() => setShowTrophies(true)}
           onOpenSettings={() => openPauseMenu('settings')}
@@ -1600,7 +2288,7 @@ export default function App() {
             showPauseMenu ||
             onlineLobbyView !== null
           }
-          progression={progression}
+          progression={effectiveProgression}
           sfxMuted={sfxMuted}
           musicMuted={musicMuted}
           onSelectP1={handleSelectP1}
@@ -1668,6 +2356,8 @@ export default function App() {
           }}
           onRematch={handleRematch}
           onExitToMenu={() => handleExitToMenu('select')}
+          onPlayKoReplay={() => engineRef.current?.playKoReplay()}
+          lastMatchCoinReward={lastMatchCoinReward}
         />
       )}
 
@@ -1706,7 +2396,7 @@ export default function App() {
         <TournamentModal
           p1Id={p1Id}
           activeRun={tournamentRun}
-          progression={progression}
+          progression={effectiveProgression}
           onStartDailyTournament={handleStartDailyTournament}
           onContinueDailyTournament={handleContinueDailyTournament}
           onClose={() => setShowTournament(false)}
@@ -1715,7 +2405,7 @@ export default function App() {
 
       {showMissions && (
         <MissionsModal
-          progression={progression}
+          progression={effectiveProgression}
           onStartMission={handleStartMission}
           onToggleReward={handleToggleReward}
           onClose={() => setShowMissions(false)}
@@ -1725,16 +2415,63 @@ export default function App() {
       {showQuests && (
         <QuestsModal
           questData={questData}
+          engagement={engagementData}
           onStartDailyFight={handleStartDailyFight}
           onClaimDaily={(q) => applyQuestReward(q, 'daily')}
           onClaimAchievement={(a) => applyQuestReward(a, 'achievement')}
+          onClaimWeekly={(c: WeeklyChallengeDef) => {
+            if (engagementData.weeklyClaimedIds.includes(c.id)) return;
+            persistEngagementData((prev) => ({
+              ...prev,
+              weeklyClaimedIds: Array.from(new Set([...prev.weeklyClaimedIds, c.id])),
+            }));
+            persistMetaData((prev) => ({ ...prev, coins: prev.coins + c.coinReward }));
+            const uid = authUserRef.current?.uid || 'guest';
+            setQuestData((prev) => {
+              const nextQ: QuestSaveData = { ...prev, totalXp: prev.totalXp + c.xpReward };
+              saveQuestSave(uid, nextQ);
+              return nextQ;
+            });
+            if (c.rpBonus > 0) {
+              const cur = playerProfileRef.current;
+              const nextRp = cur.rp + c.rpBonus;
+              const nextProf: PlayerProfileData = {
+                ...cur,
+                rp: nextRp,
+                bestRp: Math.max(cur.bestRp, nextRp),
+              };
+              playerProfileRef.current = nextProf;
+              setPlayerProfile(nextProf);
+              saveLocalPlayerProfile(nextProf);
+            }
+          }}
+          onClaimWeeklyChest={() => {
+            const allDone = WEEKLY_CHALLENGES.every((c) =>
+              engagementData.weeklyClaimedIds.includes(c.id)
+            );
+            if (!allDone || engagementData.weeklyChestClaimed) return;
+            persistEngagementData((prev) => ({ ...prev, weeklyChestClaimed: true }));
+            persistMetaData((prev) => ({
+              ...prev,
+              coins: prev.coins + WEEKLY_COMPLETION_CHEST_COINS,
+            }));
+            const uid = authUserRef.current?.uid || 'guest';
+            setQuestData((prev) => {
+              const nextQ: QuestSaveData = {
+                ...prev,
+                totalXp: prev.totalXp + WEEKLY_COMPLETION_CHEST_XP,
+              };
+              saveQuestSave(uid, nextQ);
+              return nextQ;
+            });
+          }}
           onClose={() => setShowQuests(false)}
         />
       )}
 
       {showTrophies && (
         <TrophyShelfModal
-          progression={progression}
+          progression={effectiveProgression}
           onClose={() => setShowTrophies(false)}
         />
       )}
@@ -1743,6 +2480,9 @@ export default function App() {
         <WelcomeAuthModal
           onSignInGoogle={handleGoogleSignIn}
           onSignInGoogleRedirect={handleGoogleRedirectSignIn}
+          onSignInEmail={handleEmailSignIn}
+          onSignUpEmail={handleEmailSignUp}
+          onResetPassword={handleResetPassword}
           onPlayAsGuest={handlePlayAsGuest}
         />
       )}
@@ -1768,7 +2508,46 @@ export default function App() {
         <ProfileModal
           profile={playerProfile}
           history={matchHistory}
-          isSignedIn={Boolean(authUser)}
+          isSignedIn={Boolean(authUser && authUser.emailVerified)}
+          currentUid={authUser?.uid ?? null}
+          friendRequests={friendRequests}
+          friendsPresence={friendsPresence}
+          seasonBadges={metaData.seasonBadges}
+          engagement={engagementData}
+          onClaimMasteryMilestone={(key, coins) => {
+            if (engagementData.masteryClaimedKeys.includes(key)) return;
+            persistEngagementData((prev) => ({
+              ...prev,
+              masteryClaimedKeys: Array.from(new Set([...prev.masteryClaimedKeys, key])),
+            }));
+            persistMetaData((prev) => ({ ...prev, coins: prev.coins + coins }));
+          }}
+          onSendFriendRequest={async (target) => {
+            const activeUser = authUserRef.current;
+            if (!activeUser || !activeUser.emailVerified) return 'error';
+            return sendFriendRequest(
+              activeUser,
+              playerProfileRef.current.handle,
+              playerProfileRef.current.avatarFighterId,
+              target
+            );
+          }}
+          onRespondFriendRequest={async (pairId, status) => {
+            const activeUser = authUserRef.current;
+            if (!activeUser || !activeUser.emailVerified) return false;
+            return respondFriendRequest(activeUser, pairId, status);
+          }}
+          onRemoveFriendPair={async (pairId) => {
+            const activeUser = authUserRef.current;
+            if (!activeUser || !activeUser.emailVerified) return false;
+            return removeFriendRequestOrFriend(activeUser, pairId);
+          }}
+          onRefreshPresence={refreshFriendsPresence}
+          onChallengeFriend={() => {
+            setShowProfileModal(false);
+            setScreen('select');
+            handleOpenFriendLobby();
+          }}
           onSaveProfile={handleSaveProfile}
           onClearHistory={handleClearMatchHistory}
           onSignOut={() => void handleSignOut()}
@@ -1776,7 +2555,291 @@ export default function App() {
         />
       )}
 
+      {showShopHub && (
+        <ShopRewardsModal
+          initialTab={shopHubInitialTab}
+          meta={effectiveMetaData}
+          infiniteCoins={ownerAccess}
+          equippedTitle={progression.equippedTitle}
+          ownedHitEffectIds={effectiveOwnedHitIds}
+          equippedHitEffectId={fxState.equippedHitId}
+          onBuyHitEffect={(effectId: string, price: number) => {
+            const def = HIT_EFFECTS.find((h) => h.id === effectId);
+            if (!def || def.id === 'default' || def.priceCoins !== price) return;
+            if (ownerAccess) {
+              persistFxState((prev) => ({
+                ...prev,
+                ownedHitIds: Array.from(new Set([...prev.ownedHitIds, effectId])),
+                equippedHitId: effectId,
+              }));
+              return;
+            }
+            if (fxStateRef.current.ownedHitIds.includes(effectId)) return;
+            if (metaDataRef.current.coins < def.priceCoins) return;
+            persistMetaData((prev) => {
+              if (prev.coins < def.priceCoins) return prev;
+              return { ...prev, coins: prev.coins - def.priceCoins };
+            });
+            persistFxState((prev) => ({
+              ...prev,
+              ownedHitIds: Array.from(new Set([...prev.ownedHitIds, effectId])),
+              equippedHitId: effectId,
+            }));
+          }}
+          onEquipHitEffect={(effectId: string) => {
+            if (!HIT_EFFECTS.some((h) => h.id === effectId)) return;
+            persistFxState((prev) => {
+              if (effectId !== 'default' && !ownerAccess && !prev.ownedHitIds.includes(effectId)) {
+                return prev;
+              }
+              return { ...prev, equippedHitId: effectId };
+            });
+          }}
+          onBuyTaunt={(tauntId: VictoryTauntId) => {
+            const taunt = VICTORY_TAUNTS.find((t) => t.id === tauntId);
+            if (!taunt) return;
+            persistMetaData((prev) => {
+              if (prev.ownedTaunts.includes(tauntId) || (!ownerAccess && prev.coins < taunt.priceCoins)) return prev;
+              const next = {
+                ...prev,
+                coins: ownerAccess ? prev.coins : prev.coins - taunt.priceCoins,
+                ownedTaunts: [...prev.ownedTaunts, tauntId],
+                equippedTauntId: tauntId,
+              };
+              engineRef.current?.setVictoryTauntStyle(taunt.styleIndex);
+              return next;
+            });
+          }}
+          onEquipTaunt={(tauntId: VictoryTauntId) => {
+            const taunt = getTauntById(tauntId);
+            persistMetaData((prev) => {
+              if (!ownerAccess && !prev.ownedTaunts.includes(tauntId)) return prev;
+              engineRef.current?.setVictoryTauntStyle(taunt.styleIndex);
+              return { ...prev, equippedTauntId: tauntId };
+            });
+          }}
+          onBuyTitle={(titleId: string, titleName: string, price: number) => {
+            if (!SHOP_TITLES.some((t) => t.id === titleId)) return;
+            if (!ownerAccess) {
+              persistMetaData((prev) => {
+                if (prev.ownedShopTitles.includes(titleId) || prev.coins < price) return prev;
+                return {
+                  ...prev,
+                  coins: prev.coins - price,
+                  ownedShopTitles: [...prev.ownedShopTitles, titleId],
+                };
+              });
+            }
+            const cur = progressionRef.current;
+            const nextProg: ProgressionState = {
+              ...cur,
+              unlockedTitles: Array.from(new Set([...(cur.unlockedTitles || []), titleName])),
+              equippedTitle: titleName,
+            };
+            setProgression(nextProg);
+            persistProgression(nextProg);
+          }}
+          onEquipTitle={(titleName: string) => {
+            const cur = progressionRef.current;
+            const nextProg: ProgressionState = { ...cur, equippedTitle: titleName };
+            setProgression(nextProg);
+            persistProgression(nextProg);
+          }}
+          onClaimDailyStreak={() => {
+            const today = getTodayQuestDateKey();
+            const day = getNextStreakDay(metaDataRef.current);
+            const reward = STREAK_REWARDS[Math.max(0, Math.min(6, day - 1))];
+            persistMetaData((prev) => {
+              if (!canClaimDailyStreak(prev)) return prev;
+              return {
+                ...prev,
+                coins: prev.coins + reward.coins,
+                streakCount: day,
+                lastStreakDate: today,
+              };
+            });
+            const uid = authUserRef.current?.uid || 'guest';
+            setQuestData((prev) => {
+              const nextQ: QuestSaveData = { ...prev, totalXp: prev.totalXp + reward.xp };
+              saveQuestSave(uid, nextQ);
+              return nextQ;
+            });
+            if (reward.bonusTitle) {
+              const cur = progressionRef.current;
+              const nextProg: ProgressionState = {
+                ...cur,
+                unlockedTitles: Array.from(new Set([...(cur.unlockedTitles || []), reward.bonusTitle])),
+              };
+              setProgression(nextProg);
+              persistProgression(nextProg);
+            }
+            soundManager.playUnlockFanfare('gold');
+          }}
+          onCompleteDailySpin={(slice: WheelSliceDef) => {
+            const today = getTodayQuestDateKey();
+            persistMetaData((prev) => {
+              if (!canSpinDailyWheel(prev)) return prev;
+              let nextCoins = prev.coins + slice.coins;
+              let nextTaunts = prev.ownedTaunts;
+              if (slice.tauntId) {
+                if (prev.ownedTaunts.includes(slice.tauntId)) {
+                  nextCoins += slice.fallbackCoins ?? 200;
+                } else {
+                  nextTaunts = [...prev.ownedTaunts, slice.tauntId];
+                }
+              }
+              return {
+                ...prev,
+                coins: nextCoins,
+                ownedTaunts: nextTaunts,
+                lastSpinDate: today,
+              };
+            });
+            if (slice.xp > 0) {
+              const uid = authUserRef.current?.uid || 'guest';
+              setQuestData((prev) => {
+                const nextQ: QuestSaveData = { ...prev, totalXp: prev.totalXp + slice.xp };
+                saveQuestSave(uid, nextQ);
+                return nextQ;
+              });
+            }
+          }}
+          onStartBossEvent={(boss: BossEventDef) => {
+            activeBossEventRef.current = boss;
+            setShowShopHub(false);
+            const playerPick = p1IdRef.current === boss.bossId
+              ? (YOUTUBER_ROSTER.find((f) => f.id !== boss.bossId)?.id || 'sourav_joshi')
+              : p1IdRef.current;
+            setP1Id(playerPick);
+            setP2Id(boss.bossId);
+            launchMatch(playerPick, boss.bossId, 'boss_event', 'hard', true, boss.hpMultiplier, 'mumbai_rooftop');
+          }}
+          onClose={() => setShowShopHub(false)}
+        />
+      )}
+
+      {showFanClubs && (
+        <FanClubsModal
+          meta={metaData}
+          engagement={engagementData}
+          onClaimClubMilestone={(milestoneId, coins) => {
+            if (engagementData.clubWeeklyMilestonesClaimed.includes(milestoneId)) return;
+            persistEngagementData((prev) => ({
+              ...prev,
+              clubWeeklyMilestonesClaimed: Array.from(
+                new Set([...prev.clubWeeklyMilestonesClaimed, milestoneId])
+              ),
+            }));
+            persistMetaData((prev) => ({ ...prev, coins: prev.coins + coins }));
+          }}
+          onJoinClub={(clubId) => {
+            persistMetaData((prev) => ({
+              ...prev,
+              clubId,
+            }));
+          }}
+          onClose={() => setShowFanClubs(false)}
+        />
+      )}
+
+      {monthlyClubResult && (
+        <MonthlyClubResultModal
+          champion={monthlyClubResult.champion}
+          playerWon={monthlyClubResult.playerWon}
+          bonusCoins={MONTHLY_CLUB_WINNER_BONUS_COINS}
+          bonusJustAwarded={monthlyClubResult.bonusJustAwarded}
+          onViewClubs={() => {
+            setMonthlyClubResult(null);
+            setShowFanClubs(true);
+          }}
+          onClose={() => setMonthlyClubResult(null)}
+        />
+      )}
+
+      {yearlyClubReward && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Yearly Club Championship Reward"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md rounded-3xl border-2 border-amber-400/85 bg-gradient-to-b from-[#241807] via-[#12121d] to-[#080b12] p-6 text-center shadow-[0_28px_72px_rgba(0,0,0,0.92)]">
+            <div className="text-xs font-black uppercase tracking-widest text-amber-300">
+              {yearlyClubReward.year} Yearly Club Awards
+            </div>
+            <h2 className="font-display mt-2 text-3xl font-black uppercase text-white">
+              #{yearlyClubReward.rank} {getClubName(yearlyClubReward.clubId)}
+            </h2>
+            <p className="mt-2 text-xs text-slate-300">
+              Your club finished #{yearlyClubReward.rank} in total months won during {yearlyClubReward.year}!
+            </p>
+            <div className="mt-4 inline-flex items-center gap-2 rounded-2xl border border-amber-300/60 bg-amber-500/20 px-5 py-2.5 text-lg font-black text-amber-200">
+              +{yearlyClubReward.prizeCoins.toLocaleString()} Coins
+            </div>
+            <div className="mt-5 flex justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setYearlyClubReward(null);
+                  setShowFanClubs(true);
+                }}
+                className="rounded-xl border border-sky-400/50 bg-sky-500/15 px-4 py-2 text-xs font-black uppercase text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+              >
+                View Clubs
+              </button>
+              <button
+                type="button"
+                onClick={() => setYearlyClubReward(null)}
+                className="rounded-xl bg-amber-400 px-5 py-2 text-xs font-black uppercase text-slate-950 hover:bg-amber-300 cursor-pointer"
+              >
+                Claimed!
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {screen === 'title' && !bootLoading && authUser && !authUser.emailVerified && !verifyBannerDismissed && (
+        <div className="fixed bottom-3 left-1/2 z-40 w-[min(94vw,460px)] -translate-x-1/2 rounded-xl border border-amber-400/50 bg-[#0d1220]/95 px-3 py-2 text-xs text-amber-100 shadow-[0_12px_32px_rgba(0,0,0,0.75)] backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold leading-tight">
+              Verify your email to enable cloud saves &amp; leaderboard.
+            </span>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => setVerifyBannerDismissed(true)}
+              className="shrink-0 rounded px-1.5 py-0.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={verifyBusy}
+              onClick={() => void handleResendVerification()}
+              className="rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-60 cursor-pointer"
+            >
+              Resend Link
+            </button>
+            <button
+              type="button"
+              disabled={verifyBusy}
+              onClick={() => void handleRefreshVerification()}
+              className="rounded-md border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-100 hover:bg-sky-500/25 disabled:opacity-60 cursor-pointer"
+            >
+              I Verified
+            </button>
+            {verifyStatusMsg && (
+              <span className="text-[11px] text-emerald-200">{verifyStatusMsg}</span>
+            )}
+          </div>
+        </div>
+      )}
+
       <LandscapePrompt />
+      <OfflineIndicator />
     </div>
   );
 }

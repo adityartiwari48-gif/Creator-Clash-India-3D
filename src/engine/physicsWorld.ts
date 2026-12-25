@@ -8,6 +8,7 @@ interface SparkParticle {
   life: number;
   maxLife: number;
   ownsMaterial?: boolean;
+  expand?: boolean;
 }
 
 export const ARENA_GRAVITY = 28;
@@ -24,6 +25,7 @@ export class ArenaPhysicsWorld {
   private trails: SparkParticle[] = [];
   private sparkGeo = new THREE.OctahedronGeometry(0.085, 0);
   private trailGeo = new THREE.SphereGeometry(0.08, 6, 6);
+  private hitRingGeo = new THREE.RingGeometry(0.24, 0.36, 20);
   private sparkMats = new Map<number, THREE.MeshBasicMaterial>();
   private dustMat = new THREE.MeshBasicMaterial({
     color: 0xe2e8f0,
@@ -184,6 +186,71 @@ export class ArenaPhysicsWorld {
     }
   }
 
+  public spawnCustomHitEffect(
+    origin: THREE.Vector3,
+    hexColors: string[],
+    count: number,
+    ringHex: string,
+    scaleBoost = 1.0,
+    dirX = 0
+  ): void {
+    const palette = hexColors.length > 0 ? hexColors : ['#38bdf8', '#facc15'];
+    const maxSparks = 110;
+    const spawnCount = Math.min(count, Math.max(0, maxSparks - this.sparks.length));
+    const hasDir = Math.abs(dirX) > 0.1;
+    const normDir = hasDir ? Math.sign(dirX) : 0;
+
+    for (let i = 0; i < spawnCount; i++) {
+      const hexStr = palette[i % palette.length];
+      const numeric = parseInt(hexStr.replace('#', ''), 16);
+      let mat = this.sparkMats.get(numeric);
+      if (!mat) {
+        mat = new THREE.MeshBasicMaterial({ color: numeric });
+        this.sparkMats.set(numeric, mat);
+      }
+      const mesh = new THREE.Mesh(this.sparkGeo, mat);
+      mesh.position.copy(origin);
+      const s = (0.95 + Math.random() * 0.45) * scaleBoost;
+      mesh.scale.set(s * (hasDir ? 1.5 : 1.0), s * 0.9, s * 0.9);
+      this.scene.add(mesh);
+      this.sparks.push({
+        mesh,
+        velocity: new THREE.Vector3(
+          hasDir
+            ? normDir * (4.4 + Math.random() * 8.6) + (Math.random() - 0.5) * 3.4
+            : (Math.random() - 0.5) * 12.2,
+          2.1 + Math.random() * 6.8,
+          (Math.random() - 0.5) * 6.2
+        ),
+        life: 0,
+        maxLife: 0.48 + Math.random() * 0.16,
+      });
+    }
+
+    if (this.trails.length < 68) {
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: ringHex,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(this.hitRingGeo, ringMat);
+      ring.position.set(origin.x, origin.y, origin.z + 0.15);
+      ring.scale.setScalar(0.55 * scaleBoost);
+      this.scene.add(ring);
+      this.trails.push({
+        mesh: ring,
+        velocity: new THREE.Vector3(0, 0, 0),
+        life: 0,
+        maxLife: 0.28,
+        ownsMaterial: true,
+        expand: true,
+      });
+    }
+  }
+
   public spawnSilverTrail(origin: THREE.Vector3, trailColor = 0xe2e8f0): void {
     if (this.trails.length >= 60) return;
     const mat = new THREE.MeshBasicMaterial({
@@ -278,12 +345,21 @@ export class ArenaPhysicsWorld {
     for (let i = this.trails.length - 1; i >= 0; i--) {
       const t = this.trails[i];
       t.life += clamped;
-      t.mesh.position.addScaledVector(t.velocity, clamped);
-      t.velocity.multiplyScalar(Math.max(0, 1 - 2.8 * clamped));
-      const ratio = Math.max(0.01, 1 - t.life / t.maxLife);
-      t.mesh.scale.setScalar(ratio);
-      if (t.ownsMaterial) {
-        (t.mesh.material as THREE.MeshBasicMaterial).opacity = ratio * 0.65;
+      if (t.expand) {
+        const p = Math.min(1, t.life / t.maxLife);
+        const eased = 1 - Math.pow(1 - p, 3);
+        t.mesh.scale.setScalar(0.55 + eased * 2.8);
+        if (t.ownsMaterial) {
+          (t.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.92 * (1 - p));
+        }
+      } else {
+        t.mesh.position.addScaledVector(t.velocity, clamped);
+        t.velocity.multiplyScalar(Math.max(0, 1 - 2.8 * clamped));
+        const ratio = Math.max(0.01, 1 - t.life / t.maxLife);
+        t.mesh.scale.setScalar(ratio);
+        if (t.ownsMaterial) {
+          (t.mesh.material as THREE.MeshBasicMaterial).opacity = ratio * 0.65;
+        }
       }
       if (t.life >= t.maxLife) {
         this.scene.remove(t.mesh);
@@ -314,6 +390,7 @@ export class ArenaPhysicsWorld {
     this.clearBodies();
     this.sparkGeo.dispose();
     this.trailGeo.dispose();
+    this.hitRingGeo.dispose();
     this.sparkMats.forEach((m) => m.dispose());
     this.sparkMats.clear();
     this.dustMat.dispose();

@@ -228,7 +228,6 @@ export class VictoryParticleSystem {
     this.isMatchVictoryActive = isFinalVictory;
     this.matchBurstTimer = isFinalVictory ? 0.48 : 0;
 
-    // Central victory particle burst right around the winner
     this.spawnRadialBurst(
       winnerPos.x,
       Math.max(0.6, winnerPos.y) + 1.35,
@@ -239,13 +238,11 @@ export class VictoryParticleSystem {
       isFinalVictory ? 9.5 : 7.4
     );
 
-    // Expanding victory aura rings
     this.spawnRing(winnerPos.x, 0.25, accentHex, isFinalVictory ? 4.4 : 3.2, 0.85);
     if (isFinalVictory) {
       this.spawnRing(winnerPos.x, 1.35, '#facc15', 3.8, 1.05);
     }
 
-    // Twin side confetti cannons + overhead celebratory shower
     const cannonCount = isFinalVictory ? 48 : 30;
     this.spawnConfettiCannon(
       winnerPos.x - 2.6,
@@ -275,26 +272,9 @@ export class VictoryParticleSystem {
       isFinalVictory ? 5.6 : 2.9
     );
 
-    // Extra side bursts for the Victory Screen
     if (isFinalVictory) {
-      this.spawnRadialBurst(
-        winnerPos.x - 2.4,
-        3.2,
-        -0.4,
-        '#facc15',
-        accentHex,
-        42,
-        7.8
-      );
-      this.spawnRadialBurst(
-        winnerPos.x + 2.4,
-        3.4,
-        -0.4,
-        primaryHex,
-        '#38bdf8',
-        42,
-        7.8
-      );
+      this.spawnRadialBurst(winnerPos.x - 2.4, 3.2, -0.4, '#facc15', accentHex, 42, 7.8);
+      this.spawnRadialBurst(winnerPos.x + 2.4, 3.4, -0.4, primaryHex, '#38bdf8', 42, 7.8);
     }
   }
 
@@ -324,31 +304,12 @@ export class VictoryParticleSystem {
       isMatchWin ? 8.6 : 6.2
     );
 
-    // Expanding vertical impact shockwave facing camera + floor shockwave ring
     this.spawnRing(impactPos.x, iy, '#facc15', isMatchWin ? 4.2 : 2.8, isMatchWin ? 0.95 : 0.65, false);
     this.spawnRing(impactPos.x, 0.16, accentHex, isMatchWin ? 4.6 : 3.0, isMatchWin ? 1.0 : 0.7, true);
 
     if (isMatchWin) {
-      this.spawnConfettiCannon(
-        impactPos.x,
-        iy,
-        0.2,
-        1,
-        accentHex,
-        primaryHex,
-        24,
-        3.6
-      );
-      this.spawnConfettiCannon(
-        impactPos.x,
-        iy,
-        0.2,
-        -1,
-        accentHex,
-        primaryHex,
-        24,
-        3.6
-      );
+      this.spawnConfettiCannon(impactPos.x, iy, 0.2, 1, accentHex, primaryHex, 24, 3.6);
+      this.spawnConfettiCannon(impactPos.x, iy, 0.2, -1, accentHex, primaryHex, 24, 3.6);
     }
   }
 
@@ -545,8 +506,8 @@ export class VictoryParticleSystem {
           this.matchWinnerPos.x,
           this.matchAccentHex,
           this.matchPrimaryHex,
-          26,
-          4.2
+          36,
+          4.6
         );
       }
     }

@@ -76,7 +76,8 @@ export type MatchMode =
   | 'mission'
   | 'training'
   | 'tournament'
-  | 'daily_fight';
+  | 'daily_fight'
+  | 'boss_event';
 
 export type OnlineRole = 'host' | 'guest';
 
@@ -303,5 +304,8 @@ export interface MatchHudSnapshot {
   hitCallout: HitCalloutState | null;
   missionSupersLanded: number;
   isFinalBlow: boolean;
+  koReplayActive?: boolean;
+  winnerTauntName?: string;
+  winnerTauntEmoji?: string;
   training?: TrainingHudState;
 }

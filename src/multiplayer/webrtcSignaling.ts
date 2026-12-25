@@ -68,6 +68,7 @@ export class WebRtcFirestoreRoom {
   private dc: RTCDataChannel | null = null;
   private unsubSnapshot: (() => void) | null = null;
   private handshakeTimer: number | null = null;
+  private disconnectTimer: number | null = null;
   private roomCode: string | null = null;
   private open = false;
   private disposed = false;
@@ -165,17 +166,36 @@ export class WebRtcFirestoreRoom {
         }
       };
       pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'connected') {
+          if (this.disconnectTimer !== null) {
+            window.clearTimeout(this.disconnectTimer);
+            this.disconnectTimer = null;
+          }
+          return;
+        }
         if (pc.connectionState === 'failed' && !this.open && !this.disposed) {
           failOnce('Direct P2P blocked by network. Switching to server relay...');
           return;
         }
-        if (
-          (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') &&
-          this.open &&
-          !this.disposed
-        ) {
+        if (pc.connectionState === 'failed' && this.open && !this.disposed) {
           this.open = false;
           cb.onClose('Connection to your opponent was lost.');
+          return;
+        }
+        if (pc.connectionState === 'disconnected' && this.open && !this.disposed) {
+          if (this.disconnectTimer === null) {
+            this.disconnectTimer = window.setTimeout(() => {
+              this.disconnectTimer = null;
+              if (
+                this.open &&
+                !this.disposed &&
+                (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')
+              ) {
+                this.open = false;
+                cb.onClose('Connection to your opponent was lost.');
+              }
+            }, 5000);
+          }
         }
       };
 
@@ -330,17 +350,36 @@ export class WebRtcFirestoreRoom {
         }
       };
       pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'connected') {
+          if (this.disconnectTimer !== null) {
+            window.clearTimeout(this.disconnectTimer);
+            this.disconnectTimer = null;
+          }
+          return;
+        }
         if (pc.connectionState === 'failed' && !this.open && !this.disposed) {
           failOnce('Direct P2P blocked by network.');
           return;
         }
-        if (
-          (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') &&
-          this.open &&
-          !this.disposed
-        ) {
+        if (pc.connectionState === 'failed' && this.open && !this.disposed) {
           this.open = false;
           cb.onClose('Connection to your opponent was lost.');
+          return;
+        }
+        if (pc.connectionState === 'disconnected' && this.open && !this.disposed) {
+          if (this.disconnectTimer === null) {
+            this.disconnectTimer = window.setTimeout(() => {
+              this.disconnectTimer = null;
+              if (
+                this.open &&
+                !this.disposed &&
+                (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')
+              ) {
+                this.open = false;
+                cb.onClose('Connection to your opponent was lost.');
+              }
+            }, 5000);
+          }
         }
       };
 
@@ -381,6 +420,10 @@ export class WebRtcFirestoreRoom {
     if (this.handshakeTimer !== null) {
       window.clearTimeout(this.handshakeTimer);
       this.handshakeTimer = null;
+    }
+    if (this.disconnectTimer !== null) {
+      window.clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
     }
     if (this.unsubSnapshot) {
       this.unsubSnapshot();

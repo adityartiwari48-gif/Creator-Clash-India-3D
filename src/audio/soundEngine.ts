@@ -22,6 +22,8 @@ class SoundManager {
   private voiceBufferCache = new Map<string, AudioBuffer>();
   private voiceBufferInflight = new Map<string, Promise<AudioBuffer | null>>();
   private activeVoiceSource: AudioBufferSourceNode | null = null;
+  private activeFallbackAudio: HTMLAudioElement | null = null;
+  private activeVoiceId = 0;
   private duckRestoreTimer: number | null = null;
   private static readonly SELECT_MUSIC_URL = '/assets/aistudio/select_theme_loop.mp3';
   private static readonly ROUND1_FIGHT_URL = '/assets/aistudio/round1_fight.mp3';
@@ -109,11 +111,26 @@ class SoundManager {
       this.voiceGain.gain.setTargetAtTime(muted ? 0 : 1.15 * this.voiceVolume, this.ctx.currentTime, 0.02);
     }
     if (muted) {
+      this.stopActiveVoice();
+    }
+  }
+
+  public stopActiveVoice(): void {
+    this.activeVoiceId += 1;
+    try {
+      this.activeVoiceSource?.stop();
+    } catch {
+      // ignore if already stopped
+    }
+    this.activeVoiceSource = null;
+    if (this.activeFallbackAudio) {
       try {
-        this.activeVoiceSource?.stop();
+        this.activeFallbackAudio.pause();
+        this.activeFallbackAudio.currentTime = 0;
       } catch {
         // ignore
       }
+      this.activeFallbackAudio = null;
     }
   }
 
@@ -232,17 +249,34 @@ class SoundManager {
   private playAudioBufferSample(buffer: AudioBuffer): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.voiceGain) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
     try {
       this.activeVoiceSource?.stop();
     } catch {
       // ignore
     }
+    if (this.activeFallbackAudio) {
+      try {
+        this.activeFallbackAudio.pause();
+        this.activeFallbackAudio.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      this.activeFallbackAudio = null;
+    }
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(this.voiceGain);
+    src.onended = () => {
+      if (this.activeVoiceSource === src) {
+        this.activeVoiceSource = null;
+      }
+    };
     src.start(ctx.currentTime);
     this.activeVoiceSource = src;
-    this.duckMusicTemporarily(Math.min(8.0, buffer.duration));
+    this.duckMusicTemporarily(Math.min(12.0, buffer.duration + 0.55));
   }
 
   public playYouTuberSignatureSfx(
@@ -357,6 +391,7 @@ class SoundManager {
 
     if (!customAudioUrl) return;
 
+    const myToken = ++this.activeVoiceId;
     const cached = this.voiceBufferCache.get(customAudioUrl);
     if (cached) {
       onAudioDuration?.(cached.duration);
@@ -364,18 +399,37 @@ class SoundManager {
       return;
     }
     this.preloadVoiceSample(customAudioUrl).then((decoded) => {
-      if (decoded && !this.sfxMuted) {
+      if (myToken !== this.activeVoiceId || this.sfxMuted) return;
+      if (decoded) {
         onAudioDuration?.(decoded.duration);
         this.playAudioBufferSample(decoded);
-      } else if (!this.sfxMuted) {
+      } else {
         try {
+          if (this.activeFallbackAudio) {
+            this.activeFallbackAudio.pause();
+          }
           const fallback = new Audio(customAudioUrl);
           fallback.volume = this.voiceVolume;
+          this.activeFallbackAudio = fallback;
           fallback.addEventListener(
             'loadedmetadata',
             () => {
-              if (Number.isFinite(fallback.duration) && fallback.duration > 0) {
+              if (
+                myToken === this.activeVoiceId &&
+                Number.isFinite(fallback.duration) &&
+                fallback.duration > 0
+              ) {
                 onAudioDuration?.(fallback.duration);
+                this.duckMusicTemporarily(Math.min(12.0, fallback.duration + 0.55));
+              }
+            },
+            { once: true }
+          );
+          fallback.addEventListener(
+            'ended',
+            () => {
+              if (this.activeFallbackAudio === fallback) {
+                this.activeFallbackAudio = null;
               }
             },
             { once: true }

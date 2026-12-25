@@ -155,7 +155,7 @@ function normalizeFighterId(val: unknown): string {
 }
 
 const GLB_ALLOWED_FILES = new Set<string>([
-  'sm6q5n.glb', // sourav_joshi
+  'bj2fat.glb', // sourav_joshi (new model)
   '4xks1g.glb', // gamerfleet
   '2zwy81.glb', // scout_sniper (new model)
   'bq6ifw.glb', // triggered_insaan
@@ -615,9 +615,64 @@ async function bootstrap(): Promise<void> {
         })
       );
     }
+    // Serve a WebSocket-free /@vite/client shim in dev because Vite 8's client opens an HMR WebSocket even with hmr:false/ws:false
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const u = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (u.search ? '&' + u.search.slice(1) : '') + (u.hash || '');
+}
+export class ErrorOverlay {
+  constructor() {}
+  close() {}
+}
+`);
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

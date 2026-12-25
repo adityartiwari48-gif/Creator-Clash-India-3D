@@ -254,11 +254,11 @@ export function TrophyShelfModal({ progression, onClose }: TrophyShelfModalProps
 
     let frameId = 0;
     let disposed = false;
-    const clock = new THREE.Clock();
+    const startTimeMs = performance.now();
 
     const tick = () => {
       if (disposed) return;
-      const t = clock.getElapsedTime();
+      const t = (performance.now() - startTimeMs) * 0.001;
       trophies.forEach((tr, i) => {
         tr.rotation.y = Math.sin(t * 1.1 + i * 0.7) * 0.42;
       });

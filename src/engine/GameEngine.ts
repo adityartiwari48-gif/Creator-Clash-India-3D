@@ -32,6 +32,7 @@ import { ArenaPhysicsWorld, ARENA_GRAVITY } from './physicsWorld';
 import { SuperEffectsManager } from './superEffects';
 import { createContactShadowTexture } from './textures';
 import { VictoryParticleSystem } from './victoryParticles';
+import type { HitEffectDef } from '../data/shopEffects';
 import { soundEngine } from '../audio/soundEngine';
 import { triggerHaptic } from '../utils/haptics';
 
@@ -147,7 +148,7 @@ export class GameEngine {
     useRubySparks: true,
     redDiamondSkinsEnabled: false,
     useTigersEyeTrail: true,
-    useEmeraldAura: true,
+    useEmeraldAura: false,
   };
 
   private trainingChallengeIndex = 0;
@@ -162,6 +163,7 @@ export class GameEngine {
 
   private menuPreviewP1: FighterRig | null = null;
   private menuPreviewP2: FighterRig | null = null;
+  private p1HitEffect: HitEffectDef | null = null;
   private lastPreviewP1: FighterConfig | null = null;
   private lastPreviewP2: FighterConfig | null = null;
   private menuFaceZoom = false;
@@ -200,6 +202,11 @@ export class GameEngine {
   private finalBlowIsMatchWin = false;
   private finalBlowComboCount = 0;
   private finalBlowLoserCollapsed = false;
+  private koReplayActive = false;
+  private koReplayTimer = 0;
+  private readonly koReplayDuration = 3.2;
+  private winnerTauntName = '';
+  private winnerTauntEmoji = '';
   private lastGrabWasSlam = false;
   private activeGrabSeq: {
     attackerIdx: 0 | 1;
@@ -249,7 +256,7 @@ export class GameEngine {
   private onlineStateAccum = 0;
   private lastSentInputKey = '';
 
-  private clock = new THREE.Clock();
+  private lastFrameTimeMs = typeof performance !== 'undefined' ? performance.now() : 0;
   private elapsed = 0;
   private simElapsed = 0;
   private frameId = 0;
@@ -373,7 +380,7 @@ export class GameEngine {
       this.virtualInput.jump = false;
       this.virtualInput.blocking = false;
     } else {
-      this.clock.getDelta();
+      this.lastFrameTimeMs = performance.now();
     }
   }
 
@@ -386,7 +393,7 @@ export class GameEngine {
     const shadowsOn = !this.isSoftwareGl && next.graphicsQuality === 'high';
     this.renderer.shadowMap.enabled = shadowsOn;
     if (shadowsOn) {
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
     }
     this.arena?.setShadowsEnabled(shadowsOn);
     for (const actor of this.actors) {
@@ -468,7 +475,6 @@ export class GameEngine {
   private resolveP1SkinVariant(prog: ProgressionState): FighterSkinVariant {
     if (prog.unlockedRedDiamond && prog.redDiamondSkinsEnabled) return 'red_diamond';
     if (prog.unlockedDiamond && prog.diamondSkinsEnabled) return 'diamond';
-    if (prog.unlockedEmeraldCrown && prog.useEmeraldAura) return 'emerald_crown';
     return false;
   }
 
@@ -590,7 +596,8 @@ export class GameEngine {
       options.p2.realFaceCrop
     );
     if (options.isBossFight) {
-      rig2.root.scale.setScalar(1.12);
+      const s = options.mode === 'boss_event' ? 1.18 : 1.12;
+      rig2.root.scale.setScalar(s);
     }
     this.scene.add(rig1.root);
     this.scene.add(rig2.root);
@@ -614,6 +621,10 @@ export class GameEngine {
     this.winnerIndex = null;
     this.winReason = null;
     this.matchReported = false;
+    this.koReplayActive = false;
+    this.koReplayTimer = 0;
+    this.winnerTauntName = '';
+    this.winnerTauntEmoji = '';
     this.missionSupersLanded = 0;
     this.hitCallout = null;
     this.calloutTimer = 0;
@@ -623,6 +634,9 @@ export class GameEngine {
     } else if (options.mode === 'tournament') {
       this.liveTicker = `AAJ KA HUNGAMA: ${options.p1.name} vs ${options.p2.name} — 4-Round Knockout!`;
       this.trollComment = `@HungamaWatch: Aaj Ka Hungama jeetne ke liye 4 rounds paar karne honge!`;
+    } else if (options.mode === 'boss_event') {
+      this.liveTicker = `WEEKLY BOSS EVENT: ${options.p1.name} challenges ${options.p2.name} BOSS! Win for bonus coins!`;
+      this.trollComment = `@BossAlert: Giant Boss ${options.p2.name} stadium mein utar chuka hai!`;
     } else if (options.mode === 'daily_fight') {
       this.liveTicker = `DAILY CLASH: ${options.p1.name} vs ${options.p2.name} — Locked Matchup · IMPOSSIBLE CPU!`;
       this.trollComment = `@DailyArena: Yeh match characters lock hain — Boss CPU ko harana almost impossible hai!`;
@@ -637,13 +651,30 @@ export class GameEngine {
     this.beginRound(
       options.mode === 'daily_fight'
         ? 'DAILY CLASH · BOSS ROUND 1 · 3'
-        : options.isBossFight
-          ? 'BOSS FIGHT · ROUND 1 · 3'
-          : 'ROUND 1 · 3'
+        : options.mode === 'boss_event'
+          ? 'BOSS EVENT · ROUND 1 · 3'
+          : options.isBossFight
+            ? 'BOSS FIGHT · ROUND 1 · 3'
+            : 'ROUND 1 · 3'
     );
     soundEngine.startFightMusic();
     if (options.p1.superAudioUrl) void soundEngine.preloadVoiceSample(options.p1.superAudioUrl);
     if (options.p2.superAudioUrl) void soundEngine.preloadVoiceSample(options.p2.superAudioUrl);
+  }
+
+  public setPlayerHitEffect(effect: HitEffectDef | null): void {
+    this.p1HitEffect = effect;
+  }
+
+  public setVictoryTauntStyle(_styleIndex: number): void {
+    // Victory taunts/emotes removed
+  }
+
+  public playKoReplay(): void {
+    if (this.matchPhase !== 'match_end' || this.winnerIndex === null) return;
+    this.koReplayActive = true;
+    this.koReplayTimer = 0;
+    this.emitHudSnapshot();
   }
 
   public resetTrainingDummy(): void {
@@ -679,7 +710,7 @@ export class GameEngine {
     this.trainingDummyHealTimer = 0;
     this.trainingLastHitDamage = 0;
     this.trainingSuperUsedInCombo = false;
-    this.superCinematicTimer = 0;
+    this.cancelActiveSuper(true);
     this.pushCallout('DUMMY & SHAKTI RESET', '#38bdf8');
     this.emitHudSnapshot();
   }
@@ -725,6 +756,8 @@ export class GameEngine {
 
     this.matchPhase = isTraining ? 'fighting' : 'intro';
     this.lastRoundWinnerIndex = null;
+    this.winnerTauntName = '';
+    this.winnerTauntEmoji = '';
     this.introTimer = isTraining ? 0 : 2.4;
     this.lastCountdownStep = isTraining ? 'FIGHT!' : '3';
     this.timerSeconds = isTraining ? 99 : 60;
@@ -732,8 +765,7 @@ export class GameEngine {
     this.bannerText = isTraining ? '' : initialBanner || `${roundLabel} · 3`;
     this.hitstopTimer = 0;
     this.cameraShake = 0;
-    this.superCinematicTimer = 0;
-    this.superDarkenAmount = 0;
+    this.cancelActiveSuper(true, true);
     this.finalBlowActive = false;
     this.finalBlowTimer = 0;
     this.finalBlowLoserCollapsed = false;
@@ -890,7 +922,14 @@ export class GameEngine {
   private showFighterBubble(idx: 0 | 1, kind: BubbleKind, duration: number): void {
     const actor = this.actors[idx];
     if (!actor) return;
-    const text = actor.config.superLine;
+    const text =
+      kind === 'start'
+        ? actor.config.introLine
+        : kind === 'taunt'
+          ? actor.config.tauntLine
+          : kind === 'victory'
+            ? actor.config.koLine
+            : actor.config.superLine;
 
     this.fighterBubbles[idx] = {
       visible: true,
@@ -1013,15 +1052,11 @@ export class GameEngine {
 
     const dirSign = Math.sin(actor.facingYaw) >= 0 ? 1 : -1;
 
-    // SHAKTI Super activates INSTANTLY whenever meter is full (max once per round outside Training!)
+    // SHAKTI Super activates whenever the meter reaches 100% (always ready in Training!)
     if (btn === 'super') {
-      if (this.matchMode !== 'training' && actor.superUsedThisRound) return;
       if (actor.superMeter < 100) return;
       if (['super', 'grabbed', 'knockdown'].includes(actor.action)) return;
       actor.superMeter = 0;
-      if (this.matchMode !== 'training') {
-        actor.superUsedThisRound = true;
-      }
       actor.isBlocking = false;
       actor.isBackBlocking = false;
       actor.isCrouchAttack = false;
@@ -1067,18 +1102,27 @@ export class GameEngine {
         'super',
         true,
         (durSec) => {
-          const syncedDur = Math.max(4.4, durSec + 0.5);
+          const remainFromNow = Math.max(2.6, durSec + 0.65);
+          const syncedDur = Math.max(4.4, actor.actionTimer + remainFromNow);
           if (this.superCinematicTimer > 0 && actor.action === 'super') {
             actor.actionDuration = Math.max(actor.actionDuration, syncedDur);
-            this.superCinematicTimer = Math.max(this.superCinematicTimer, syncedDur - actor.actionTimer);
+            this.superCinematicTimer = Math.max(this.superCinematicTimer, remainFromNow);
             this.superCinematicTotal = Math.max(this.superCinematicTotal, syncedDur);
             this.superVfx.extendActiveDuration(syncedDur);
+            const otherOpp = this.actors[idx === 0 ? 1 : 0];
+            if (otherOpp && otherOpp.action === 'knockdown') {
+              const remain = Math.max(0, remainFromNow - 0.15);
+              otherOpp.actionDuration = Math.max(
+                otherOpp.actionDuration,
+                otherOpp.actionTimer + remain
+              );
+            }
           }
           if (this.bubbleTimers[idx] > 0) {
-            this.bubbleTimers[idx] = Math.max(this.bubbleTimers[idx], syncedDur);
+            this.bubbleTimers[idx] = Math.max(this.bubbleTimers[idx], remainFromNow);
           }
           if (this.calloutTimer > 0) {
-            this.calloutTimer = Math.max(this.calloutTimer, syncedDur - 0.15);
+            this.calloutTimer = Math.max(this.calloutTimer, remainFromNow - 0.15);
           }
         }
       );
@@ -1428,6 +1472,7 @@ export class GameEngine {
       const act = attacker.action;
       if (!['punch1', 'punch2', 'punch3', 'kick', 'sweep', 'grab', 'super'].includes(act)) continue;
       if (!attacker.body || !defender.body) continue;
+      if (defender.action === 'super' && act !== 'super') continue;
 
       const prog = attacker.actionTimer / Math.max(0.01, attacker.actionDuration);
       if (act === 'super') {
@@ -1537,7 +1582,18 @@ export class GameEngine {
             Math.max(defender.body.position.y, 0) + 0.95,
             0
           );
-          this.physics.spawnHitSparks(impactP, false, 12);
+          if (attackerIdx === this.localPlayerIndex && this.p1HitEffect) {
+            this.physics.spawnCustomHitEffect(
+              impactP,
+              this.p1HitEffect.colors,
+              14 + this.p1HitEffect.sparkCountBonus,
+              this.p1HitEffect.ringColor,
+              this.p1HitEffect.scaleBoost,
+              dirX
+            );
+          } else {
+            this.physics.spawnHitSparks(impactP, false, 12);
+          }
           soundEngine.playKick();
           attacker.action = 'kick';
           attacker.actionTimer = 0;
@@ -1551,8 +1607,11 @@ export class GameEngine {
           attacker.combo += 1;
           attacker.comboDamage += Math.round(kickDmg);
           attacker.comboResetTimer = isTraining ? 2.6 : 2.0;
-          if (isTraining || !attacker.superUsedThisRound) {
-            attacker.superMeter = Math.min(100, attacker.superMeter + (isTraining ? 10 : 3));
+          if (isTraining) {
+            attacker.superMeter = Math.min(100, attacker.superMeter + 10);
+          } else {
+            this.awardCombatShakti(attacker, attackerIdx === this.localPlayerIndex, 7);
+            this.awardCombatShakti(defender, defenderIdx === this.localPlayerIndex, 3);
           }
           this.hitstopTimer = 0.055;
           this.cameraShake = 0.26;
@@ -1767,45 +1826,38 @@ export class GameEngine {
       const useRubySparks = this.progression.unlockedRuby && this.progression.useRubySparks;
       const useGold = this.progression.unlockedGold && this.progression.useGoldenSparks;
       const sparkTint = useEmeraldSparks ? 0x10b981 : useRubySparks ? 0xe11d48 : undefined;
-      this.physics.spawnHitSparks(
-        impactPos,
-        useGold || isLethalHit,
-        isLethalHit ? 34 : isSuper ? 26 : blocked ? 6 : act === 'kick' || isCrouchUppercut ? 16 : 12,
-        sparkTint,
-        blocked ? -strikeDirX * 0.45 : strikeDirX
-      );
+      const baseSparkCount = isLethalHit ? 34 : isSuper ? 26 : blocked ? 6 : act === 'kick' || isCrouchUppercut ? 16 : 12;
+      if (attackerIdx === this.localPlayerIndex && this.p1HitEffect) {
+        this.physics.spawnCustomHitEffect(
+          impactPos,
+          this.p1HitEffect.colors,
+          baseSparkCount + this.p1HitEffect.sparkCountBonus,
+          this.p1HitEffect.ringColor,
+          this.p1HitEffect.scaleBoost * (isLethalHit ? 1.25 : 1),
+          blocked ? -strikeDirX * 0.45 : strikeDirX
+        );
+      } else {
+        this.physics.spawnHitSparks(
+          impactPos,
+          useGold || isLethalHit,
+          baseSparkCount,
+          sparkTint,
+          blocked ? -strikeDirX * 0.45 : strikeDirX
+        );
+      }
 
       if (!isSuper) {
-        // Balanced medium Shakti charge rate: neither too fast nor too slow
-        const baseGain = isTraining
-          ? 12
-          : blocked
-            ? 1
-            : act === 'kick' || isSweep || act === 'punch3'
-              ? 4.5
-              : 3;
-        const bossMeterMult =
-          attackerIdx === 1 &&
-          this.matchMode !== 'online_2p' &&
-          (this.aiDifficulty === 'impossible' || attacker.isBoss || this.matchMode === 'daily_fight')
-            ? 1.28
-            : attackerIdx === 1 &&
-                this.matchMode !== 'online_2p' &&
-                this.aiDifficulty === 'hard'
-              ? 1.15
-              : 1;
-        if (isTraining || !attacker.superUsedThisRound) {
-          attacker.superMeter = Math.min(100, attacker.superMeter + baseGain * bossMeterMult);
+        if (isTraining) {
+          attacker.superMeter = Math.min(100, attacker.superMeter + 12);
         } else {
-          attacker.superMeter = 0;
+          const isHeavyStrike = act === 'kick' || isSweep || act === 'punch3' || isCrouchUppercut || isAirKick;
+          const attackerGain = blocked ? 3 : isHeavyStrike ? 10 : 7;
+          const defenderGain = blocked ? 1 : 3;
+          this.awardCombatShakti(attacker, attackerIdx === this.localPlayerIndex, attackerGain);
+          this.awardCombatShakti(defender, defenderIdx === this.localPlayerIndex, defenderGain);
         }
-        if (!isTraining) {
-          if (!defender.superUsedThisRound) {
-            defender.superMeter = Math.min(100, defender.superMeter + 1.8);
-          } else {
-            defender.superMeter = 0;
-          }
-        }
+      } else if (!isTraining) {
+        this.awardCombatShakti(defender, defenderIdx === this.localPlayerIndex, 4);
       }
 
       if (!blocked || isLethalHit) {
@@ -1905,7 +1957,7 @@ export class GameEngine {
         defender.actionDuration = isLethalHit
           ? 0.24
           : isSuper
-            ? 1.85
+            ? Math.max(1.85, this.superCinematicTimer - 0.15)
             : isAirKick
               ? 0.78
               : isCrouchUppercut
@@ -2000,6 +2052,9 @@ export class GameEngine {
           (this.round + finisherCombo + (act === 'kick' ? 1 : act === 'super' ? 2 : 0)) % 3;
 
         this.superCinematicTimer = 0;
+        if (!this.finalBlowWasSuper) {
+          soundEngine.stopActiveVoice();
+        }
         this.hitstopTimer = isMatchWin ? 0.18 : 0.14;
         this.cameraShake = isMatchWin ? 0.96 : 0.85;
         this.bubbleTimers = [0, 0];
@@ -2013,7 +2068,17 @@ export class GameEngine {
           isMatchWin
         );
         if (isMatchWin) {
-          this.physics.spawnHitSparks(impactPos, true, 40, sparkTint);
+          if (attackerIdx === this.localPlayerIndex && this.p1HitEffect) {
+            this.physics.spawnCustomHitEffect(
+              impactPos,
+              this.p1HitEffect.colors,
+              40 + this.p1HitEffect.sparkCountBonus,
+              this.p1HitEffect.ringColor,
+              this.p1HitEffect.scaleBoost * 1.2
+            );
+          } else {
+            this.physics.spawnHitSparks(impactPos, true, 40, sparkTint);
+          }
         }
 
         const koLabel =
@@ -2076,7 +2141,17 @@ export class GameEngine {
     );
     const useGold = this.progression.unlockedGold && this.progression.useGoldenSparks;
     if (isMatchWin || useGold) {
-      this.physics.spawnHitSparks(impactPos, true, 36);
+      if (attackerIdx === this.localPlayerIndex && this.p1HitEffect) {
+        this.physics.spawnCustomHitEffect(
+          impactPos,
+          this.p1HitEffect.colors,
+          36 + this.p1HitEffect.sparkCountBonus,
+          this.p1HitEffect.ringColor,
+          this.p1HitEffect.scaleBoost * 1.2
+        );
+      } else {
+        this.physics.spawnHitSparks(impactPos, true, 36);
+      }
     }
     const koLabel =
       moveKind === 'slam'
@@ -2112,10 +2187,11 @@ export class GameEngine {
     attacker.combo += 1;
     attacker.comboDamage += hitDmg;
     attacker.comboResetTimer = isTraining ? 2.6 : 2.2;
-    if (isTraining || !attacker.superUsedThisRound) {
-      attacker.superMeter = Math.min(100, attacker.superMeter + (isTraining ? 8 : 2));
+    if (isTraining) {
+      attacker.superMeter = Math.min(100, attacker.superMeter + 8);
     } else {
-      attacker.superMeter = 0;
+      this.awardCombatShakti(attacker, attacker === this.actors[this.localPlayerIndex], 6);
+      this.awardCombatShakti(defender, defender === this.actors[this.localPlayerIndex], 2);
     }
     defender.hitFlashTimer = 0.24;
     if (knockdownAfter) {
@@ -2130,11 +2206,36 @@ export class GameEngine {
       0
     );
     this.physics.spawnLandingDust(new THREE.Vector3(impactPos.x, 0, 0), knockdownAfter ? 22 : 14);
-    this.physics.spawnHitSparks(impactPos, knockdownAfter, knockdownAfter ? 22 : 12);
+    if (attacker === this.actors[this.localPlayerIndex] && this.p1HitEffect) {
+      this.physics.spawnCustomHitEffect(
+        impactPos,
+        this.p1HitEffect.colors,
+        (knockdownAfter ? 22 : 12) + this.p1HitEffect.sparkCountBonus,
+        this.p1HitEffect.ringColor,
+        this.p1HitEffect.scaleBoost,
+        dirX
+      );
+    } else {
+      this.physics.spawnHitSparks(impactPos, knockdownAfter, knockdownAfter ? 22 : 12);
+    }
     if (slamLabel) {
       this.pushCallout(slamLabel, knockdownAfter ? '#facc15' : '#34d399');
     }
     return !isTraining && defender.health <= 0;
+  }
+
+  private awardCombatShakti(actor: FighterActor, isLocalPlayer: boolean, gain: number): void {
+    if (this.matchMode === 'training') return;
+    if (gain <= 0) return;
+    const wasReady = actor.superMeter >= 100;
+    actor.superMeter = Math.min(100, Math.round(actor.superMeter + gain));
+    if (!wasReady && actor.superMeter >= 100 && actor.health > 0) {
+      if (isLocalPlayer) {
+        this.pushCallout('SHAKTI READY!', '#facc15');
+      }
+      this.liveTicker = `SHAKTI FULL: ${actor.config.name}'s Super is ready!`;
+      this.trollComment = `@DesiMemePage: ${actor.config.name.toUpperCase()} KI SHAKTI FULL! AB GAME PALTEGA!`;
+    }
   }
 
   private updateActiveGrabSequence(dt: number): void {
@@ -2384,7 +2485,7 @@ export class GameEngine {
         actor.actionTimer += dt;
         if (actor.actionTimer >= actor.actionDuration) {
           if (actor.action === 'super') {
-            // Immediately return caster to ground level (y = 0) & restore full controls right when 2.8s Super ends
+            // Immediately return caster to ground level (y = 0) & restore full controls right when Super ends
             actor.body.position.y = 0.02;
             actor.body.velocity.set(0, 0, 0);
             actor.action = 'idle';
@@ -2392,8 +2493,14 @@ export class GameEngine {
             actor.wasAirborne = false;
             actor.airJumpsRemaining = 1;
             actor.hoverFuel = 1.0;
-            this.superCinematicTimer = 0;
+            this.cancelActiveSuper(false, false);
             this.physics.spawnLandingDust(new THREE.Vector3(actor.body.position.x, 0, 0), 10);
+          } else if (
+            actor.action === 'victory' &&
+            (this.matchPhase === 'round_end' || this.matchPhase === 'match_end')
+          ) {
+            // Keep performing the victory emote/taunt continuously during celebration
+            actor.actionTimer = 0;
           } else if (!(actor.action === 'knockdown' && actor.health <= 0)) {
             if (actor.health <= 0) {
               actor.action = 'knockdown';
@@ -2655,7 +2762,16 @@ export class GameEngine {
         actor.prevJumpHeld = false;
       }
 
-      if (actor.action !== 'knockdown' && opp?.body) {
+      if (
+        actor.action === 'victory' &&
+        (this.matchPhase === 'round_end' || this.matchPhase === 'match_end')
+      ) {
+        // Turn the winner directly toward the camera so their emote & victory taunt are clearly visible
+        let diff = -actor.facingYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        actor.facingYaw += diff * Math.min(1, dt * 8);
+      } else if (actor.action !== 'knockdown' && opp?.body) {
         const dx = opp.body.position.x - actor.body.position.x;
         if (Math.abs(dx) > 0.15) {
           // 3/4 arcade fighting stance so both face & torso stay angled visibly toward player camera
@@ -2672,7 +2788,9 @@ export class GameEngine {
       actor.rig.headMesh.rotation.set(0, 0, 0);
       actor.rig.headGroup.rotation.y = THREE.MathUtils.lerp(
         actor.rig.headGroup.rotation.y,
-        actor.action === 'knockdown' ? 0 : -Math.sign(actor.facingYaw) * 0.24,
+        actor.action === 'knockdown' || actor.action === 'victory'
+          ? 0
+          : -Math.sign(actor.facingYaw) * 0.24,
         Math.min(1, dt * 10)
       );
       actor.rig.headGroup.rotation.z = 0;
@@ -2697,13 +2815,6 @@ export class GameEngine {
 
       const speedHoriz = Math.abs(actor.body.velocity.x);
       const progress = actor.actionDuration > 0 ? Math.min(1, actor.actionTimer / actor.actionDuration) : 0;
-      let victoryStyle = i;
-      const vid = actor.config.id;
-      if (vid) {
-        let h = 0;
-        for (let k = 0; k < vid.length; k++) h += vid.charCodeAt(k);
-        victoryStyle = h % 4;
-      }
       animateFighterRig(
         actor.rig,
         actor.action,
@@ -2722,7 +2833,7 @@ export class GameEngine {
           ? (this.activeGrabSeq.grabElevation ?? 0.5)
           : 0.5,
         actor.hitKind,
-        victoryStyle
+        0
       );
       if (this.activeGrabSeq?.variant === 'triple_slam' && this.activeGrabSeq.defenderIdx === i) {
         actor.rig.root.rotation.set(0, 0, this.activeGrabSeq.defenderFlipZ ?? 0);
@@ -2949,8 +3060,34 @@ export class GameEngine {
     }
   }
 
+  private cancelActiveSuper(clearVfx = true, stopVoice = true): void {
+    this.superCinematicTimer = 0;
+    this.superDarkenAmount = 0;
+    this.arena?.setSuperDarkening(0);
+    if (clearVfx) {
+      this.superVfx.clear();
+      if (stopVoice) {
+        soundEngine.stopActiveVoice();
+      }
+    }
+    for (const act of this.actors) {
+      if (act?.body && act.action === 'super') {
+        act.body.position.y = Math.min(act.body.position.y, 0.02);
+        act.body.velocity.set(0, 0, 0);
+        act.action = 'idle';
+        act.actionTimer = 0;
+        act.actionDuration = 0;
+        act.isHovering = false;
+        act.wasAirborne = false;
+        act.airJumpsRemaining = 1;
+        act.hoverFuel = 1.0;
+      }
+    }
+  }
+
   private finishRound(roundWinner: 0 | 1, reason: 'KO' | 'TIME'): void {
     this.activeGrabSeq = null;
+    this.cancelActiveSuper(true, false);
     const a1 = this.actors[0];
     const a2 = this.actors[1];
     const winnerActor = this.actors[roundWinner];
@@ -2962,17 +3099,21 @@ export class GameEngine {
       loserActor.action = 'knockdown';
     }
 
+    // Victory taunts/emotes removed — winner stands calmly facing the camera
+    this.winnerTauntName = '';
+    this.winnerTauntEmoji = '';
+
     winnerActor.roundsWon += 1;
-    winnerActor.action = 'victory';
+    winnerActor.action = 'idle';
     winnerActor.actionTimer = 0;
-    winnerActor.actionDuration = 5.0;
+    winnerActor.actionDuration = 0;
     winnerActor.isHovering = false;
     this.lastRoundWinnerIndex = roundWinner;
     this.crowdExcitement = 1.0;
     this.crowdCheerTeam = roundWinner === 0 ? 'p1' : 'p2';
     this.bubbleTimers[loserIdx] = 0;
     this.fighterBubbles[loserIdx].visible = false;
-    this.showFighterBubble(roundWinner, 'victory', winnerActor.roundsWon >= 2 ? 12.0 : 2.1);
+    this.showFighterBubble(roundWinner, 'victory', winnerActor.roundsWon >= 2 ? 18.0 : 3.25);
 
     const isFinalVictory = winnerActor.roundsWon >= 2;
     const winPos = winnerActor.body
@@ -2990,8 +3131,8 @@ export class GameEngine {
       this.winnerIndex = roundWinner;
       this.winReason = reason;
       this.bannerText = `${winnerActor.config.name.toUpperCase()} WINS!`;
-      this.liveTicker = `VICTORY: ${winnerActor.config.name} claims the Showdown (${a1.roundsWon}-${a2.roundsWon})!`;
-      this.trollComment = `@RoastMaster: ${winnerActor.config.name} ne poore stadium ko hila diya! GG!`;
+      this.liveTicker = `VICTORY: ${winnerActor.config.name} wins (${a1.roundsWon}-${a2.roundsWon})!`;
+      this.trollComment = `@RoastMaster: ${winnerActor.config.name} ne match jeet kar stadium hila diya! GG!`;
       soundEngine.stopFightMusic();
       soundEngine.playGong(true);
       this.emitHudSnapshot();
@@ -3002,11 +3143,11 @@ export class GameEngine {
       }
     } else {
       this.matchPhase = 'round_end';
-      this.roundEndTimer = 2.1;
+      this.roundEndTimer = 3.25;
       const roundLabel = this.round >= 3 ? 'FINAL ROUND' : `ROUND ${this.round}`;
       this.bannerText = `${roundLabel} · ${winnerActor.config.name.toUpperCase()}!`;
       this.liveTicker = `${roundLabel} GOES TO ${winnerActor.config.name}!`;
-      this.trollComment = `@DesiShowdown: ${winnerActor.config.name} takes the round! Next round loading...`;
+      this.trollComment = `@DesiShowdown: ${winnerActor.config.name} takes the round!`;
       soundEngine.playGong(false);
       this.emitHudSnapshot();
     }
@@ -3041,6 +3182,43 @@ export class GameEngine {
     const a1 = this.actors[0];
     const a2 = this.actors[1];
     if (!a1?.body || !a2?.body) return;
+
+    if (this.koReplayActive && this.winnerIndex !== null) {
+      this.koReplayTimer += dt;
+      if (this.koReplayTimer >= this.koReplayDuration) {
+        this.koReplayActive = false;
+        this.emitHudSnapshot();
+      } else {
+        const p = this.koReplayTimer / this.koReplayDuration;
+        const winnerActor = this.actors[this.winnerIndex];
+        const loserActor = this.actors[this.winnerIndex === 0 ? 1 : 0];
+        if (winnerActor?.body && loserActor?.body) {
+          const wx = winnerActor.body.position.x;
+          const lx = loserActor.body.position.x;
+          const midX = THREE.MathUtils.lerp(lx, wx, THREE.MathUtils.clamp(p * 1.15, 0, 1));
+          const orbitAngle = (p - 0.5) * 1.75;
+          const radius = THREE.MathUtils.lerp(3.2, 4.9, Math.sin(p * Math.PI));
+          _camDesired.set(
+            THREE.MathUtils.clamp(midX + Math.sin(orbitAngle) * radius, -7.8, 7.8),
+            THREE.MathUtils.lerp(1.05, 1.95, p),
+            Math.max(2.4, Math.cos(orbitAngle) * radius)
+          );
+          _camTarget.set(midX, THREE.MathUtils.lerp(0.85, 1.28, p), 0);
+          const replayFov = THREE.MathUtils.lerp(28, 37, p);
+          this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camDesired.x, 8, dt);
+          this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camDesired.y, 8, dt);
+          this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camDesired.z, 8, dt);
+          this.cameraFov = THREE.MathUtils.damp(this.cameraFov, replayFov, 7, dt);
+          if (Math.abs(this.camera.fov - this.cameraFov) > 0.02) {
+            this.camera.fov = this.cameraFov;
+            this.camera.updateProjectionMatrix();
+          }
+          this.camera.lookAt(_camTarget);
+          this.camera.rotateZ(Math.sin(p * Math.PI * 2) * 0.03);
+          return;
+        }
+      }
+    }
 
     if (this.finalBlowActive) {
       const winnerActor = this.actors[this.finalBlowWinnerIdx];
@@ -3210,14 +3388,20 @@ export class GameEngine {
     ) {
       const winnerActor = this.actors[this.lastRoundWinnerIndex];
       if (winnerActor?.body) {
-        const midX = (a1.body.position.x + a2.body.position.x) * 0.5;
-        const focusX = THREE.MathUtils.lerp(midX, winnerActor.body.position.x, 0.58);
-        const zoomZ = this.matchPhase === 'match_end' ? 8.6 : 8.0;
-        _camDesired.set(focusX * 0.85, 2.05, zoomZ);
-        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camDesired.x, 4.5, dt);
-        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camDesired.y, 4.5, dt);
-        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camDesired.z, 4.5, dt);
-        _midPoint.set(focusX, 1.3, 0);
+        const winX = winnerActor.body.position.x;
+        // Center directly on the winning fighter head-to-toe in the open viewport between top banner and bottom bar
+        const zoomZ = this.matchPhase === 'match_end' ? 5.35 : 5.45;
+        const camY = 1.55;
+        const lookY = this.matchPhase === 'match_end' ? 0.85 : 0.98;
+        _camDesired.set(
+          THREE.MathUtils.clamp(winX * 0.95, -6.2, 6.2),
+          camY,
+          zoomZ
+        );
+        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camDesired.x, 5.2, dt);
+        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camDesired.y, 5.2, dt);
+        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camDesired.z, 5.2, dt);
+        _midPoint.set(winX, lookY, 0);
         this.camera.lookAt(_midPoint);
         return;
       }
@@ -3343,6 +3527,9 @@ export class GameEngine {
       hitCallout: this.hitCallout ? { ...this.hitCallout } : null,
       missionSupersLanded: this.missionSupersLanded,
       isFinalBlow: this.finalBlowActive,
+      koReplayActive: this.koReplayActive,
+      winnerTauntName: this.winnerTauntName || undefined,
+      winnerTauntEmoji: this.winnerTauntEmoji || undefined,
       training:
         this.matchMode === 'training'
           ? {
@@ -3397,7 +3584,9 @@ export class GameEngine {
         this.fpsSampleStart = now;
       }
 
-      const rawDt = Math.min(this.clock.getDelta(), 0.05);
+      const dtNowMs = performance.now();
+      const rawDt = Math.min(Math.max(0, (dtNowMs - this.lastFrameTimeMs) * 0.001), 0.05);
+      this.lastFrameTimeMs = dtNowMs;
       const isMatchPaused = this.paused && this.currentScreen === 'match';
       const dt = isMatchPaused ? 0 : rawDt;
       this.elapsed += dt;
@@ -3472,19 +3661,16 @@ export class GameEngine {
         }
       } else if (!isMatchPaused) {
         if (this.superCinematicTimer > 0) {
-          this.superCinematicTimer = Math.max(0, this.superCinematicTimer - dt);
-          if (this.superCinematicTimer <= 0) {
-            for (const act of this.actors) {
-              if (act?.body && act.action === 'super') {
-                act.body.position.y = 0.02;
-                act.body.velocity.set(0, 0, 0);
-                act.action = 'idle';
-                act.isHovering = false;
-                act.wasAirborne = false;
-                act.airJumpsRemaining = 1;
-                act.hoverFuel = 1.0;
-                this.physics.spawnLandingDust(new THREE.Vector3(act.body.position.x, 0, 0), 10);
-              }
+          const activeCaster = this.actors[this.superCasterIndex];
+          if (!activeCaster?.body || activeCaster.action !== 'super' || activeCaster.health <= 0) {
+            this.cancelActiveSuper(true, Boolean(activeCaster && activeCaster.health <= 0));
+          } else {
+            this.superCinematicTimer = Math.max(0, this.superCinematicTimer - dt);
+            if (this.superCinematicTimer <= 0) {
+              const casterX = activeCaster.body.position.x;
+              // Never clip the tail end of a creator's recorded voice line when the visual super timer ends
+              this.cancelActiveSuper(true, false);
+              this.physics.spawnLandingDust(new THREE.Vector3(casterX, 0, 0), 10);
             }
           }
         }

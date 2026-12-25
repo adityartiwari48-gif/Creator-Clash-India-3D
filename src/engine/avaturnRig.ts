@@ -3,7 +3,7 @@ import { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { ActionState } from '../types/game';
 
-export const JOSHU_AVATURN_GLB_URL = 'https://files.catbox.moe/sm6q5n.glb';
+export const JOSHU_AVATURN_GLB_URL = 'https://files.catbox.moe/bj2fat.glb';
 export const FLEETU_AVATURN_GLB_URL = 'https://files.catbox.moe/4xks1g.glb';
 export const SCOUT_AVATURN_GLB_URL = 'https://files.catbox.moe/2zwy81.glb';
 export const TRIGU_AVATURN_GLB_URL = 'https://files.catbox.moe/bq6ifw.glb';
@@ -924,7 +924,7 @@ export function buildAvaturnRigInstance(
       rUpLegX = 0.54;
       rKneeX = -0.92;
     } else if (action === 'victory') {
-      const style = ((victoryStyle % 4) + 4) % 4;
+      const style = ((victoryStyle % 6) + 6) % 6;
       if (style === 0) {
         // Champion double-fist bounce cheer
         const cheer = Math.abs(Math.sin(elapsed * 5.2));
@@ -958,7 +958,7 @@ export function buildAvaturnRigInstance(
         lArmX = 0.74;
         lArmZ = 0.62;
         lForeZ = 1.48;
-      } else {
+      } else if (style === 3) {
         // Wide power flex pose
         bodyY = -0.04 + Math.sin(elapsed * 3.4) * 0.03;
         spineX = -0.14;
@@ -972,6 +972,38 @@ export function buildAvaturnRigInstance(
         rUpLegX = -0.12;
         lUpLegZ = 0.14;
         rUpLegZ = -0.14;
+      } else if (style === 4) {
+        // Desi Bhangra Dance: alternating shoulder hop & high arms wave
+        const beat = Math.sin(elapsed * 8.4);
+        const hop = Math.abs(Math.sin(elapsed * 8.4));
+        bodyY = hop * 0.15;
+        spineX = -0.06;
+        spineY = beat * 0.24;
+        lArmX = -0.92 + beat * 0.28;
+        rArmX = -0.92 - beat * 0.28;
+        lArmZ = 0.58 + beat * 0.18;
+        rArmZ = -0.58 + beat * 0.18;
+        lForeZ = 0.85 - beat * 0.24;
+        rForeZ = -0.85 - beat * 0.24;
+        lUpLegX = Math.max(0, beat) * 0.28;
+        rUpLegX = Math.max(0, -beat) * 0.28;
+        lKneeX = -Math.max(0, beat) * 0.45;
+        rKneeX = -Math.max(0, -beat) * 0.45;
+      } else {
+        // Mic Drop Bounce: lift arm high, drop sharply, groove swagger nod
+        const cycle = (elapsed * 1.1) % 1;
+        const drop = cycle > 0.45 ? Math.min(1, (cycle - 0.45) / 0.16) : 0;
+        bodyY = Math.abs(Math.sin(elapsed * 4.5)) * 0.05;
+        spineX = -0.05 + drop * 0.12;
+        spineY = Math.sin(elapsed * 2.2) * 0.22;
+        rArmX = THREE.MathUtils.lerp(-0.98, 0.32, drop);
+        rArmZ = THREE.MathUtils.lerp(-0.35, -0.18, drop);
+        rForeZ = THREE.MathUtils.lerp(-0.38, -0.08, drop);
+        lArmX = 0.65;
+        lArmZ = 0.52;
+        lForeZ = 1.25;
+        lUpLegX = 0.1;
+        rUpLegX = -0.08;
       }
     }
 
@@ -1039,3 +1071,4 @@ export function buildAvaturnRigInstance(
     dispose,
   };
 }
+

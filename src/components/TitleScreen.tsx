@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import {
   Award,
   BarChart3,
+  Coins,
   Crown,
   Flame,
   Gamepad2,
@@ -11,6 +12,8 @@ import {
   LogIn,
   Music,
   Settings,
+  Shield,
+  Skull,
   Star,
   Trophy,
   Volume2,
@@ -20,6 +23,13 @@ import { soundManager } from '../audio/soundEngine';
 import { FighterId } from '../types/game';
 import { getFighterById } from '../data/presets';
 import { useFighterPortraitUrl } from '../utils/facePortrait';
+import { MonthlyClubChampion, formatMonthLabel } from '../data/features';
+import {
+  getDailyRivalBounty,
+  getHappyHourStatus,
+  getWeekendEventStatus,
+} from '../data/engagement';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TitleScreenProps {
   modalOpen?: boolean;
@@ -46,6 +56,15 @@ interface TitleScreenProps {
   onOpenProfile: () => void;
   onToggleSfx: () => void;
   onToggleMusic: () => void;
+  coins?: number;
+  infiniteCoins?: boolean;
+  dailyRewardReady?: boolean;
+  onOpenShopHub?: (tab?: 'shop' | 'daily' | 'boss') => void;
+  onOpenFanClubs?: () => void;
+  monthlyWinner?: MonthlyClubChampion | null;
+  onOpenMonthlyWinner?: () => void;
+  winStreak?: number;
+  dailyBountyClaimed?: boolean;
 }
 
 export function TitleScreen({
@@ -73,9 +92,22 @@ export function TitleScreen({
   onOpenProfile,
   onToggleSfx,
   onToggleMusic,
+  coins = 0,
+  infiniteCoins = false,
+  dailyRewardReady = false,
+  onOpenShopHub,
+  onOpenFanClubs,
+  monthlyWinner = null,
+  onOpenMonthlyWinner,
+  winStreak = 0,
+  dailyBountyClaimed = false,
 }: TitleScreenProps) {
   const profileFighter = getFighterById(profileAvatarId);
   const profileAvatarUrl = useFighterPortraitUrl(profileFighter);
+  const happyHour = getHappyHourStatus();
+  const weekendBoost = getWeekendEventStatus();
+  const rivalBounty = getDailyRivalBounty();
+  const bountyName = getFighterById(rivalBounty.fighterId).name;
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (modalOpen) return;
@@ -101,14 +133,14 @@ export function TitleScreen({
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
       {/* Subtle Top Utility Strip (keeps sky & stadium stage completely open) */}
-      <header className="flex items-start justify-between gap-4 px-4 pt-3.5 sm:px-6 sm:pt-4">
+      <header className="relative z-30 flex items-start justify-between gap-4 px-4 pt-3.5 sm:px-6 sm:pt-4">
         <div className="pointer-events-auto flex items-center gap-3 text-xs font-semibold text-white/90 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
           <span className="font-display text-sm sm:text-base font-bold tracking-wide text-white whitespace-nowrap shrink-0">
             Creator Clash India 3D
           </span>
         </div>
 
-        <nav className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 text-xs font-semibold">
+        <nav className="pointer-events-auto relative z-30 flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 text-xs font-semibold">
           <button
             type="button"
             onClick={() => {
@@ -158,6 +190,39 @@ export function TitleScreen({
             <Trophy className="h-3.5 w-3.5 text-amber-400" />
             <span className="hidden sm:inline">Missions</span>
           </button>
+          {onOpenShopHub && (
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.unlock();
+                soundManager.playUiSelect();
+                onOpenShopHub(dailyRewardReady ? 'daily' : 'shop');
+              }}
+              aria-label="Coins, Shop and Daily Spin"
+              className="relative flex items-center gap-1.5 rounded-lg border border-amber-400/55 bg-amber-950/55 px-2.5 py-1.5 text-amber-200 hover:bg-amber-900/60 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Coins className="h-3.5 w-3.5 text-amber-400" />
+              <span className="font-mono-tabular font-black">{infiniteCoins ? '∞' : coins.toLocaleString()}</span>
+              {dailyRewardReady && (
+                <span className="h-2 w-2 rounded-full bg-rose-500" />
+              )}
+            </button>
+          )}
+          {onOpenFanClubs && (
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.unlock();
+                soundManager.playUiSelect();
+                onOpenFanClubs();
+              }}
+              aria-label="Creator Fan Clubs"
+              className="flex items-center gap-1.5 rounded-lg border border-sky-400/45 bg-black/55 px-2.5 py-1.5 text-sky-200 hover:bg-sky-500/20 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Shield className="h-3.5 w-3.5 text-sky-400" />
+              <span className="hidden lg:inline">Fan Clubs</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -215,7 +280,8 @@ export function TitleScreen({
             (isSignedIn ? (
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   soundManager.unlock();
                   soundManager.playUiSelect();
                   onOpenProfile();
@@ -282,15 +348,16 @@ export function TitleScreen({
           >
             <Music className={`h-3.5 w-3.5 ${musicMuted ? 'text-rose-400' : 'text-sky-400'}`} />
           </button>
+          <PWAInstallButton />
         </nav>
       </header>
 
       {/* Center Open-Stage Hero Typography (flanked by live 3D creators) */}
-      <div
-        onClick={handlePrimaryStart}
-        className="pointer-events-auto mx-auto flex max-w-4xl -translate-y-3 sm:-translate-y-4 flex-col items-center px-4 text-center cursor-pointer select-none"
-      >
-        <h1 className="font-display italic font-bold uppercase tracking-tight leading-[0.88]">
+      <div className="pointer-events-none relative z-10 mx-auto flex max-w-4xl -translate-y-2 sm:-translate-y-4 [@media(max-height:540px)]:translate-y-0 flex-col items-center px-4 text-center select-none">
+        <h1
+          onClick={handlePrimaryStart}
+          className="pointer-events-auto font-display italic font-bold uppercase tracking-tight leading-[0.88] cursor-pointer"
+        >
           <span
             className="block bg-gradient-to-b from-amber-50 via-amber-300 to-orange-400 bg-clip-text text-transparent text-[clamp(2.35rem,6.4vw,5.25rem)]"
             style={{ filter: 'drop-shadow(0 6px 0 rgba(10, 12, 20, 0.92)) drop-shadow(0 12px 24px rgba(0, 0, 0, 0.72))' }}
@@ -306,7 +373,8 @@ export function TitleScreen({
         </h1>
 
         <p
-          className="font-display mt-3 text-sm sm:text-lg md:text-xl font-bold uppercase tracking-[0.34em] text-amber-200"
+          onClick={handlePrimaryStart}
+          className="pointer-events-auto font-display mt-3 text-sm sm:text-lg md:text-xl font-bold uppercase tracking-[0.34em] text-amber-200 cursor-pointer"
           style={{ textShadow: '0 3px 10px rgba(0,0,0,0.95), 0 1px 0 rgba(0,0,0,0.9)' }}
         >
           THE GREAT PLAY BUTTON FIGHT
@@ -330,6 +398,52 @@ export function TitleScreen({
         >
           A free 3D fighting game in your browser: pick from 11 creators, beat the CPU, battle a friend online, or enter Aaj Ka Hungama.
         </p>
+
+        {/* Compact Live Daily/Weekly Retention Strip */}
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-black uppercase tracking-wide">
+          <button
+            type="button"
+            onClick={() => {
+              soundManager.unlock();
+              soundManager.playUiSelect();
+              onOpenQuests();
+            }}
+            className={`rounded-md border px-2 py-0.5 cursor-pointer ${
+              happyHour.active
+                ? 'border-emerald-300/80 bg-emerald-950/75 text-emerald-200'
+                : 'border-white/15 bg-black/55 text-slate-200 hover:bg-black/75'
+            }`}
+          >
+            {happyHour.active ? '2x Happy Hour LIVE' : `Happy Hour · ${happyHour.countdownLabel}`}
+          </button>
+          {weekendBoost.active && (
+            <span className="rounded-md border border-purple-300/70 bg-purple-950/75 px-2 py-0.5 text-purple-200">
+              Weekend 1.5x RP LIVE
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              soundManager.unlock();
+              soundManager.playUiSelect();
+              onOpenQuests();
+            }}
+            className={`rounded-md border px-2 py-0.5 cursor-pointer ${
+              dailyBountyClaimed
+                ? 'border-emerald-400/50 bg-emerald-950/50 text-emerald-200'
+                : 'border-yellow-300/75 bg-yellow-950/65 text-yellow-200 hover:bg-yellow-900/70'
+            }`}
+          >
+            {dailyBountyClaimed
+              ? `Bounty Done (${bountyName})`
+              : `Bounty: Beat ${bountyName} +${rivalBounty.coinReward}🪙`}
+          </button>
+          {winStreak >= 2 && (
+            <span className="rounded-md border border-orange-300/75 bg-orange-950/75 px-2 py-0.5 text-orange-200">
+              {winStreak} Win Streak
+            </span>
+          )}
+        </div>
 
         <div className="mt-3 [@media(max-height:540px)]:mt-2 flex flex-wrap items-center justify-center gap-2">
           <button
@@ -380,6 +494,20 @@ export function TitleScreen({
             <Globe className="h-3.5 w-3.5 text-sky-300" />
             Play Online
           </button>
+          {onOpenShopHub && (
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.unlock();
+                soundManager.playUiSelect();
+                onOpenShopHub('boss');
+              }}
+              className="flex items-center gap-1.5 rounded-lg border border-rose-400/55 bg-black/55 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide text-rose-200 hover:bg-rose-500/25 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Skull className="h-3.5 w-3.5 text-rose-400" />
+              Boss Event
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -392,6 +520,21 @@ export function TitleScreen({
             <Flame className="h-3.5 w-3.5 text-emerald-300" />
             Combo Trials
           </button>
+          {monthlyWinner && onOpenMonthlyWinner && (
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.unlock();
+                soundManager.playUiSelect();
+                onOpenMonthlyWinner();
+              }}
+              aria-label={`Winner of ${formatMonthLabel(monthlyWinner.monthKey)}`}
+              className="flex items-center gap-1.5 rounded-lg border-2 border-amber-300/85 bg-gradient-to-r from-amber-500/30 via-yellow-500/25 to-amber-500/30 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.35)] hover:from-amber-500/45 hover:to-yellow-500/40 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Crown className="h-3.5 w-3.5 text-amber-300" />
+              <span>Winner of {formatMonthLabel(monthlyWinner.monthKey)}</span>
+            </button>
+          )}
         </div>
 
         <p className="mt-2 text-[11px] font-medium text-slate-300/80">
