@@ -59,6 +59,14 @@ export default defineConfig(() => {
           globIgnores: [
             '**/assets/aistudio/Record_2026-*',
             '**/assets/aistudio/Screenshot_2026-*',
+            '**/assets/aistudio/20261227-*',
+            '**/assets/aistudio/image_6396ce5a.png',
+            '**/assets/aistudio/image_23558879.png',
+            '**/assets/aistudio/image_cc98f3f5.png',
+            '**/assets/aistudio/image_68fa7223.png',
+            '**/assets/aistudio/image_526dc98d.png',
+            '**/assets/aistudio/image_ce4e08b8.png',
+            '**/assets/aistudio/image_84fc992f.png',
           ],
           navigateFallbackDenylist: [/^\/api\//, /^\/ws$/],
           runtimeCaching: [
@@ -113,10 +121,22 @@ export default defineConfig(() => {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
           // Skip huge unreferenced chat attachments when packaging dist/ (originals stay safe in public/)
+          const unreferencedChatImages = new Set([
+            'image_6396ce5a.png',
+            'image_23558879.png',
+            'image_cc98f3f5.png',
+            'image_68fa7223.png',
+            'image_526dc98d.png',
+            'image_ce4e08b8.png',
+            'image_84fc992f.png',
+          ]);
           const distAiAssets = path.resolve(distDir, 'assets/aistudio');
           if (fs.existsSync(distAiAssets)) {
             for (const entry of fs.readdirSync(distAiAssets)) {
-              if (/^(Record_2026-|Screenshot_2026-)/.test(entry)) {
+              if (
+                /^(Record_2026-|Screenshot_2026-|20261227-)/.test(entry) ||
+                unreferencedChatImages.has(entry)
+              ) {
                 fs.rmSync(path.join(distAiAssets, entry), {force: true});
               }
             }

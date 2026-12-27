@@ -8,6 +8,7 @@ import {
   BubbleKind,
   FighterConfig,
   FighterSpeechBubble,
+  FloatingMoveCallout,
   GameScreen,
   GameSettings,
   HitCalloutState,
@@ -32,6 +33,7 @@ import { ArenaPhysicsWorld, ARENA_GRAVITY } from './physicsWorld';
 import { SuperEffectsManager } from './superEffects';
 import { createContactShadowTexture } from './textures';
 import { VictoryParticleSystem } from './victoryParticles';
+import { CrowdPowerUpManager } from './crowdPowerUps';
 import type { HitEffectDef } from '../data/shopEffects';
 import { soundEngine } from '../audio/soundEngine';
 import { triggerHaptic } from '../utils/haptics';
@@ -81,6 +83,9 @@ interface FighterActor {
   isCrouchAttack: boolean;
   hitKind: 'high' | 'mid' | 'low';
   footstepAccum: number;
+  invulnTimer: number;
+  lastPunchPressAt: number;
+  lastKickPressAt: number;
 }
 
 export interface EngineCallbacks {
@@ -188,11 +193,20 @@ export class GameEngine {
   private cameraShake = 0;
   private superCinematicTimer = 0;
   private superCinematicTotal = 4.2;
+  private superFreezeTimer = 0;
+  private superBannerTitle = '';
+  private superBannerAccent = '#facc15';
+  private superPendingVfx: {
+    fighterId: FighterConfig['id'];
+    casterPos: THREE.Vector3;
+    targetPos: THREE.Vector3;
+    durationSec: number;
+  } | null = null;
   private superCasterIndex: 0 | 1 = 0;
   private superDarkenAmount = 0;
   private finalBlowActive = false;
   private finalBlowTimer = 0;
-  private readonly finalBlowDuration = 2.45;
+  private finalBlowDuration = 1.45;
   private finalBlowWinnerIdx: 0 | 1 = 0;
   private finalBlowLoserIdx: 0 | 1 = 1;
   private finalBlowDir = 1;
@@ -202,22 +216,25 @@ export class GameEngine {
   private finalBlowIsMatchWin = false;
   private finalBlowComboCount = 0;
   private finalBlowLoserCollapsed = false;
+  private koOutcomeLabel = '';
+  private matchSummaryDelayTimer = 0;
   private koReplayActive = false;
   private koReplayTimer = 0;
   private readonly koReplayDuration = 3.2;
   private winnerTauntName = '';
   private winnerTauntEmoji = '';
-  private lastGrabWasSlam = false;
+  private patkiBannerToggle = 0;
   private activeGrabSeq: {
     attackerIdx: 0 | 1;
     defenderIdx: 0 | 1;
-    variant: 'kick_punch' | 'triple_slam';
+    variant: 'patki_slam';
     timer: number;
     step: number;
     anchorX: number;
     dirX: number;
     defenderFlipZ?: number;
     grabElevation?: number;
+    bannerName: string;
   } | null = null;
   private cameraFov = 37;
   private cameraRoll = 0;
@@ -226,11 +243,27 @@ export class GameEngine {
   private exposurePulse = 0;
   private crowdExcitement = 0;
   private crowdCheerTeam: 'both' | 'p1' | 'p2' = 'both';
+  private powerUps: CrowdPowerUpManager;
+  private chaosSpeedMult = 1.0;
+  private chaosGravityScale = 1.0;
+  private p1MaxComboInMatch = 0;
   private lowHpGaspPlayed: [boolean, boolean] = [false, false];
   private missionSupersLanded = 0;
   private calloutId = 0;
   private calloutTimer = 0;
   private hitCallout: HitCalloutState | null = null;
+  private floatingCallouts: Array<{
+    id: number;
+    text: string;
+    color: string;
+    kind: FloatingMoveCallout['kind'];
+    worldX: number;
+    worldY: number;
+    life: number;
+    maxLife: number;
+    xPct: number;
+    yPct: number;
+  }> = [];
   private bubbleTimers: [number, number] = [0, 0];
   private tauntCooldowns: [number, number] = [0, 0];
   private fightElapsedInRound = 0;
@@ -301,7 +334,10 @@ export class GameEngine {
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5)
     );
-    this.renderer.shadowMap.enabled = false;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    if (!this.isSoftwareGl) {
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    }
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
@@ -327,6 +363,7 @@ export class GameEngine {
     this.physics.setArenaSurface(this.currentArenaId);
     this.superVfx = new SuperEffectsManager(this.scene);
     this.victoryParticles = new VictoryParticleSystem(this.scene);
+    this.powerUps = new CrowdPowerUpManager(this.scene);
     this.arena = buildShowdownArena(
       this.currentArenaId,
       this.scene,
@@ -390,7 +427,7 @@ export class GameEngine {
     soundEngine.setMusicVolume(next.musicVolume);
     soundEngine.setVoiceVolume(next.voiceVolume);
 
-    const shadowsOn = !this.isSoftwareGl && next.graphicsQuality === 'high';
+    const shadowsOn = !this.isSoftwareGl && next.graphicsQuality !== 'low';
     this.renderer.shadowMap.enabled = shadowsOn;
     if (shadowsOn) {
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -420,7 +457,7 @@ export class GameEngine {
     ) {
       soundEngine.unlock();
       const idx = this.localPlayerIndex;
-      // Controls: A/D or ←/→ move (Back = Auto-Guard), W/↑ jump, S/↓ crouch (+F low punch / +G sweep), F punch, G kick, Q grab, H/Space SHAKTI
+      // Controls: A/D or ←/→ move (Back or Shift/B/E = Active Block Shield), W/↑ jump, S/↓ crouch (+F uppercut / +G sweep), F punch, G kick, F+G or Q = Patki throw, H/Space = SHAKTI
       if (code === 'KeyF') this.triggerCombatButton(idx, 'punch');
       if (code === 'KeyG') this.triggerCombatButton(idx, 'kick');
       if (code === 'KeyQ') this.triggerCombatButton(idx, 'grab');
@@ -444,6 +481,7 @@ export class GameEngine {
       this.maxAnisotropy,
       this.isSoftwareGl
     );
+    this.arena.setShadowsEnabled(!this.isSoftwareGl && this.settings.graphicsQuality !== 'low');
     if (this.lastPreviewP1 && this.lastPreviewP2) {
       this.arena.updateCrowdMatchup(this.lastPreviewP1, this.lastPreviewP2);
     }
@@ -612,7 +650,7 @@ export class GameEngine {
       options.bossHpMultiplier
     );
     this.actors = [a1, a2];
-    const shadowsOn = !this.isSoftwareGl && this.settings.graphicsQuality === 'high';
+    const shadowsOn = !this.isSoftwareGl && this.settings.graphicsQuality !== 'low';
     setRigShadowsEnabled(a1.rig, shadowsOn);
     setRigShadowsEnabled(a2.rig, shadowsOn);
 
@@ -626,6 +664,7 @@ export class GameEngine {
     this.winnerTauntName = '';
     this.winnerTauntEmoji = '';
     this.missionSupersLanded = 0;
+    this.p1MaxComboInMatch = 0;
     this.hitCallout = null;
     this.calloutTimer = 0;
     if (options.mode === 'training') {
@@ -666,6 +705,31 @@ export class GameEngine {
     this.p1HitEffect = effect;
   }
 
+  public setChaosModifier(
+    modifier: {
+      dropCooldownSec: number;
+      maxDrops: number;
+      gravityScale: number;
+      speedMult: number;
+    } | null
+  ): void {
+    if (!modifier) {
+      this.chaosSpeedMult = 1.0;
+      this.chaosGravityScale = 1.0;
+      this.physics.setGravityScale(1.0);
+      this.powerUps.configureChaos(2, 10.5);
+      return;
+    }
+    this.chaosSpeedMult = modifier.speedMult;
+    this.chaosGravityScale = modifier.gravityScale;
+    this.physics.setGravityScale(modifier.gravityScale);
+    this.powerUps.configureChaos(modifier.maxDrops, modifier.dropCooldownSec);
+  }
+
+  public getP1MaxComboInMatch(): number {
+    return this.p1MaxComboInMatch;
+  }
+
   public setVictoryTauntStyle(_styleIndex: number): void {
     // Victory taunts/emotes removed
   }
@@ -692,7 +756,7 @@ export class GameEngine {
       a1.actionDuration = 0;
       a1.body.position.set(-2.0, 0.02, 0);
       a1.body.velocity.set(0, 0, 0);
-      a1.facingYaw = 1.02;
+      a1.facingYaw = Math.PI / 2;
     }
     if (a2?.body) {
       a2.health = a2.maxHealth;
@@ -705,7 +769,7 @@ export class GameEngine {
       a2.actionDuration = 0;
       a2.body.position.set(2.0, 0.02, 0);
       a2.body.velocity.set(0, 0, 0);
-      a2.facingYaw = -1.02;
+      a2.facingYaw = -Math.PI / 2;
     }
     this.trainingDummyHealTimer = 0;
     this.trainingLastHitDamage = 0;
@@ -738,7 +802,7 @@ export class GameEngine {
       a1.actionDuration = 0;
       a1.body.position.set(isTraining ? -2.0 : -3.4, 0.02, 0);
       a1.body.velocity.set(0, 0, 0);
-      a1.facingYaw = 1.02;
+      a1.facingYaw = Math.PI / 2;
     }
     if (a2 && a2.body) {
       a2.health = a2.maxHealth;
@@ -751,7 +815,7 @@ export class GameEngine {
       a2.actionDuration = 0;
       a2.body.position.set(isTraining ? 2.0 : 3.4, 0.02, 0);
       a2.body.velocity.set(0, 0, 0);
-      a2.facingYaw = -1.02;
+      a2.facingYaw = -Math.PI / 2;
     }
 
     this.matchPhase = isTraining ? 'fighting' : 'intro';
@@ -769,7 +833,10 @@ export class GameEngine {
     this.finalBlowActive = false;
     this.finalBlowTimer = 0;
     this.finalBlowLoserCollapsed = false;
+    this.koOutcomeLabel = '';
+    this.matchSummaryDelayTimer = 0;
     this.activeGrabSeq = null;
+    this.floatingCallouts = [];
     this.cameraFov = 37;
     this.cameraRoll = 0;
     this.cameraFovPunch = 0;
@@ -782,8 +849,9 @@ export class GameEngine {
     this.crowdCheerTeam = 'both';
     this.lowHpGaspPlayed = [false, false];
     this.arena?.setSuperDarkening(0);
-    this.arena?.setShadowsEnabled(!this.isSoftwareGl && this.settings.graphicsQuality === 'high');
+    this.arena?.setShadowsEnabled(!this.isSoftwareGl && this.settings.graphicsQuality !== 'low');
     this.victoryParticles.clear();
+    this.powerUps.clear();
     if (a1) {
       a1.airJumpsRemaining = 1;
       a1.hoverFuel = 1.0;
@@ -887,6 +955,9 @@ export class GameEngine {
       isCrouchAttack: false,
       hitKind: 'mid',
       footstepAccum: 0,
+      invulnTimer: 0,
+      lastPunchPressAt: 0,
+      lastKickPressAt: 0,
     };
   }
 
@@ -917,6 +988,140 @@ export class GameEngine {
     this.calloutId += 1;
     this.hitCallout = { text, color, id: this.calloutId };
     this.calloutTimer = 0.85;
+  }
+
+  private pushFloatingCallout(
+    text: string,
+    color: string,
+    kind: FloatingMoveCallout['kind'],
+    worldX: number,
+    worldY = 2.05
+  ): void {
+    this.calloutId += 1;
+    this.floatingCallouts.push({
+      id: this.calloutId,
+      text,
+      color,
+      kind,
+      worldX,
+      worldY,
+      life: 0,
+      maxLife: kind === 'patki' || kind === 'super' ? 1.15 : 0.88,
+      xPct: 50,
+      yPct: 35,
+    });
+    if (this.floatingCallouts.length > 6) {
+      this.floatingCallouts.shift();
+    }
+  }
+
+  private getMoveCalloutLabel(
+    actor: FighterActor,
+    act: ActionState,
+    isCrouchUppercut: boolean,
+    isAirAttack: boolean
+  ): string {
+    const id = actor.config.id;
+    if (act === 'sweep') return 'SWEEP TRIP!';
+    if (isCrouchUppercut) {
+      if (id === 'sourav_joshi') return 'VLOG UPPERCUT!';
+      if (id === 'carryminati') return 'ROAST UPPERCUT!';
+      return 'LAUNCH UPPERCUT!';
+    }
+    if (isAirAttack && act === 'kick') return 'FLYING KICK!';
+    if (isAirAttack) return 'AIR STRIKE!';
+    if (act === 'kick') {
+      if (id === 'total_gaming') return 'BOOYAH KICK!';
+      if (id === 'dhruv_explainer') return 'FACT KICK!';
+      return 'HEAVY KICK!';
+    }
+    if (act === 'punch3') {
+      if (id === 'carryminati') return 'ROAST SMASH!';
+      if (id === 'sourav_joshi') return 'VLOG UPPERCUT!';
+      return 'POWER PUNCH!';
+    }
+    if (act === 'punch2') {
+      if (id === 'mortal_clutch' || id === 'scout_sniper') return 'CLUTCH CROSS!';
+      return 'DESI CROSS!';
+    }
+    if (id === 'carryminati' || id === 'triggered_insaan') return 'ROAST JAB!';
+    return 'QUICK JAB!';
+  }
+
+  private tryExecutePatkiGrab(idx: 0 | 1): boolean {
+    const actor = this.actors[idx];
+    const opponent = this.actors[idx === 0 ? 1 : 0];
+    if (!actor?.body || !opponent?.body) return false;
+    if (['hitstun', 'grabbed', 'knockdown', 'super', 'grab'].includes(actor.action)) return false;
+
+    const dx = opponent.body.position.x - actor.body.position.x;
+    const dist = Math.hypot(dx, opponent.body.position.y - actor.body.position.y);
+    const input = this.readMoveInput(idx);
+    const isCpuActor = idx === 1 && this.matchMode !== 'online_2p' && this.matchMode !== 'training';
+    const currentFacingSign = Math.sin(actor.facingYaw) >= 0 ? 1 : -1;
+    const oppDir = Math.abs(dx) > 0.04 ? Math.sign(dx) : currentFacingSign;
+    const dirX = isCpuActor
+      ? oppDir
+      : Math.abs(input.x) > 0.12
+        ? Math.sign(input.x)
+        : currentFacingSign;
+    // Lock facing straight in the chosen grab direction (left or right)
+    actor.facingYaw = dirX * (Math.PI / 2);
+    const opponentInFront = Math.abs(dx) <= 0.25 || Math.sign(dx) === dirX;
+
+    actor.isBlocking = false;
+    actor.isBackBlocking = false;
+    actor.isCrouchAttack = false;
+    actor.punchComboStep = 0;
+
+    // Out of range (< 1.6 units required) or facing away from opponent: quick forward grab-whiff in facing direction
+    if (dist >= 1.6 || !opponentInFront || opponent.action === 'super' || opponent.invulnTimer > 0) {
+      actor.action = 'grab';
+      actor.actionTimer = 0;
+      actor.actionDuration = 0.36;
+      actor.hasHitThisSwing = true;
+      actor.hasPlayedWhiff = true;
+      actor.lungeRemaining = 0.28;
+      actor.lungeDir = dirX;
+      soundEngine.playWhiffWhoosh(false);
+      this.pushFloatingCallout('GRAB WHIFF!', '#94a3b8', 'move', actor.body.position.x, 2.05);
+      this.emitHudSnapshot();
+      return true;
+    }
+
+    // In range: Lock BOTH fighters into the synchronized 3-Phase Patki Body Slam (bypasses block!)
+    const bannerName = this.patkiBannerToggle % 2 === 0 ? 'DHOBI PATKI!' : 'ZAMEEN PATKI!';
+    this.patkiBannerToggle += 1;
+    actor.lungeRemaining = 0;
+    opponent.isBlocking = false;
+    opponent.isBackBlocking = false;
+    opponent.action = 'grabbed';
+    opponent.actionTimer = 0;
+    opponent.actionDuration = 1.05;
+    actor.action = 'grab';
+    actor.actionTimer = 0;
+    actor.actionDuration = 1.05;
+    actor.hasHitThisSwing = true;
+    actor.body.velocity.set(0, 0, 0);
+    opponent.body.velocity.set(0, 0, 0);
+    this.hitstopTimer = 0.05;
+    this.cameraShake = 0.26;
+    soundEngine.playGrab();
+    this.pushFloatingCallout('LOCKED!', '#34d399', 'patki', opponent.body.position.x, 2.0);
+    this.activeGrabSeq = {
+      attackerIdx: idx,
+      defenderIdx: idx === 0 ? 1 : 0,
+      variant: 'patki_slam',
+      timer: 0,
+      step: 0,
+      anchorX: THREE.MathUtils.clamp(actor.body.position.x, -4.6, 4.6),
+      dirX,
+      defenderFlipZ: 0,
+      grabElevation: 0.42,
+      bannerName,
+    };
+    this.emitHudSnapshot();
+    return true;
   }
 
   private showFighterBubble(idx: 0 | 1, kind: BubbleKind, duration: number): void {
@@ -1066,7 +1271,8 @@ export class GameEngine {
       }
 
       const cachedAudioDur = soundEngine.getVoiceSampleDuration(actor.config.superAudioUrl);
-      const superDur = cachedAudioDur ? Math.max(4.4, cachedAudioDur + 0.5) : 4.8;
+      const freezeDur = 0.6;
+      const superDur = cachedAudioDur ? Math.max(4.4, cachedAudioDur + 0.5) : 4.6;
 
       actor.action = 'super';
       actor.actionTimer = 0;
@@ -1077,21 +1283,25 @@ export class GameEngine {
       actor.isHovering = true;
       actor.wasAirborne = true;
       actor.superHoverHeight = actor.config.id === 'sourav_joshi' ? 1.68 : 1.75;
+      actor.body.velocity.set(0, 0, 0);
 
-      // Launch upward into anti-gravity superhero hover right at eye-level with the super VFX!
-      actor.body.velocity.y = 8.8;
-      actor.body.velocity.x = dirSign * (actor.config.id === 'sourav_joshi' ? 2.4 : 0.85);
-
+      // Dramatic 0.6s comic freeze-frame before unleashing full-screen 3D super attack!
       this.superCasterIndex = idx;
+      this.superFreezeTimer = freezeDur;
+      this.superBannerTitle = this.superVfx.getSuperBannerTitle(actor.config.id);
+      this.superBannerAccent = actor.config.accentColor;
       this.superCinematicTimer = superDur;
       this.superCinematicTotal = superDur;
+      this.superDarkenAmount = 1;
+      this.arena?.setSuperDarkening(1);
       this.crowdExcitement = 1.0;
       this.crowdCheerTeam = idx === 0 ? 'p1' : 'p2';
-      this.showFighterBubble(idx, 'special', superDur);
-      this.pushCallout('SHAKTI ACTIVATED!', '#facc15');
+      this.showFighterBubble(idx, 'special', superDur + freezeDur);
+      this.pushCallout(this.superBannerTitle, '#facc15');
       this.calloutTimer = Math.max(3.8, superDur - 0.15);
       this.liveTicker = `VIRAL MOMENT: ${actor.config.name} unleashes ${actor.config.superName}!`;
       this.trollComment = `@DesiMemePage: ${actor.config.name.toUpperCase()} NE SHAKTI FULL KAR DI!!`;
+      soundEngine.playSuperFreezeFlash();
       soundEngine.playSuperActivate();
       soundEngine.speakCatchphrase(
         actor.config.superLine,
@@ -1127,11 +1337,37 @@ export class GameEngine {
         }
       );
 
-      const casterPos = new THREE.Vector3(actor.body.position.x, actor.body.position.y, 0);
-      const targetPos = new THREE.Vector3(opponent.body.position.x, opponent.body.position.y, 0);
-      this.superVfx.trigger(actor.config.id, casterPos, targetPos, superDur);
+      this.superPendingVfx = {
+        fighterId: actor.config.id,
+        casterPos: new THREE.Vector3(actor.body.position.x, actor.body.position.y, 0),
+        targetPos: new THREE.Vector3(opponent.body.position.x, opponent.body.position.y, 0),
+        durationSec: superDur,
+      };
 
       this.emitHudSnapshot();
+      return;
+    }
+
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // Chord detection: Pressing Punch + Kick together (within 95ms) triggers the Patki Body Slam throw!
+    if (btn === 'punch') {
+      actor.lastPunchPressAt = nowMs;
+      if (nowMs - actor.lastKickPressAt <= 95 && actor.body.position.y <= 0.34) {
+        actor.lastPunchPressAt = 0;
+        actor.lastKickPressAt = 0;
+        this.tryExecutePatkiGrab(idx);
+        return;
+      }
+    } else if (btn === 'kick') {
+      actor.lastKickPressAt = nowMs;
+      if (nowMs - actor.lastPunchPressAt <= 95 && actor.body.position.y <= 0.34) {
+        actor.lastPunchPressAt = 0;
+        actor.lastKickPressAt = 0;
+        this.tryExecutePatkiGrab(idx);
+        return;
+      }
+    } else if (btn === 'grab') {
+      this.tryExecutePatkiGrab(idx);
       return;
     }
 
@@ -1142,7 +1378,15 @@ export class GameEngine {
     }
 
     const input = this.readMoveInput(idx);
-    const lungeDir = opponent.body.position.x >= actor.body.position.x ? 1 : -1;
+    const isCpuActor = idx === 1 && this.matchMode !== 'online_2p' && this.matchMode !== 'training';
+    const oppDir = opponent.body.position.x >= actor.body.position.x ? 1 : -1;
+    // Human players can freely punch, kick, sweep, and jump-kick LEFT or RIGHT based on held input or current facing
+    const lungeDir = isCpuActor
+      ? oppDir
+      : Math.abs(input.x) > 0.12
+        ? Math.sign(input.x)
+        : dirSign;
+    actor.facingYaw = lungeDir * (Math.PI / 2);
     const isForward = Math.sign(input.x) === dirSign;
 
     if (btn === 'punch') {
@@ -1289,7 +1533,12 @@ export class GameEngine {
       this.virtualInput.moveZ > 0.24 ||
       this.keys.has('KeyS') ||
       this.keys.has('ArrowDown');
-    const block = false;
+    const block =
+      this.virtualInput.blocking ||
+      this.keys.has('ShiftLeft') ||
+      this.keys.has('ShiftRight') ||
+      this.keys.has('KeyB') ||
+      this.keys.has('KeyE');
     return { x: THREE.MathUtils.clamp(x, -1, 1), jump, crouch, block };
   }
 
@@ -1470,9 +1719,10 @@ export class GameEngine {
     for (const [attacker, defender, attackerIdx] of pairs) {
       if (attacker.hasHitThisSwing) continue;
       const act = attacker.action;
-      if (!['punch1', 'punch2', 'punch3', 'kick', 'sweep', 'grab', 'super'].includes(act)) continue;
+      if (!['punch1', 'punch2', 'punch3', 'kick', 'sweep', 'super'].includes(act)) continue;
       if (!attacker.body || !defender.body) continue;
       if (defender.action === 'super' && act !== 'super') continue;
+      if (defender.invulnTimer > 0 && act !== 'super') continue;
 
       const prog = attacker.actionTimer / Math.max(0.01, attacker.actionDuration);
       if (act === 'super') {
@@ -1533,107 +1783,6 @@ export class GameEngine {
       const dirX = distX > 0.05 ? Math.sign(dx) : Math.sin(attacker.facingYaw) >= 0 ? 1 : -1;
       const defenderIdx: 0 | 1 = attackerIdx === 0 ? 1 : 0;
 
-      // Sansad Showdown-style GRAB: Kick -> Punch 2-hit OR Lift & 3x Ground Slam!
-      if (act === 'grab') {
-        const useTripleSlam = this.lastGrabWasSlam ? false : Math.random() < 0.45;
-        this.lastGrabWasSlam = useTripleSlam;
-        attacker.lungeRemaining = 0;
-        defender.isBlocking = false;
-        defender.isBackBlocking = false;
-        if (useTripleSlam) {
-          attacker.action = 'grab';
-          attacker.actionTimer = 0;
-          attacker.actionDuration = 1.38;
-          defender.action = 'grabbed';
-          defender.actionTimer = 0;
-          defender.actionDuration = 1.38;
-          attacker.body.velocity.set(0, 0, 0);
-          defender.body.velocity.set(0, 0, 0);
-          this.hitstopTimer = 0.06;
-          this.cameraShake = 0.28;
-          soundEngine.playGrab();
-          this.pushCallout('GREAT PATKI!', '#facc15');
-          this.liveTicker = `GREAT PATKI! ${attacker.config.name} slams ${defender.config.name} left & right!`;
-          this.trollComment = `@SansadFans: GREAT PATKI!! UTHA KE 3 BAAR PATAK DIYA BHAI!!`;
-          this.activeGrabSeq = {
-            attackerIdx,
-            defenderIdx,
-            variant: 'triple_slam',
-            timer: 0,
-            step: 0,
-            anchorX: THREE.MathUtils.clamp(attacker.body.position.x, -4.4, 4.4),
-            dirX,
-            defenderFlipZ: 0,
-            grabElevation: 0.52,
-          };
-          this.emitHudSnapshot();
-          break;
-        } else {
-          // Kick -> Punch combo: execute the opening Kick right now, queue follow-up Punch!
-          const powerFactor = 0.8 + attacker.config.stats.power * 0.05;
-          const defenseFactor = Math.max(0.68, 1.12 - defender.config.stats.defense * 0.032);
-          const kickDmg = 9 * powerFactor * defenseFactor;
-          const isTraining = this.matchMode === 'training';
-          defender.health = isTraining
-            ? Math.max(1, defender.health - kickDmg)
-            : Math.max(0, defender.health - kickDmg);
-          const impactP = new THREE.Vector3(
-            (attacker.body.position.x + defender.body.position.x) * 0.5,
-            Math.max(defender.body.position.y, 0) + 0.95,
-            0
-          );
-          if (attackerIdx === this.localPlayerIndex && this.p1HitEffect) {
-            this.physics.spawnCustomHitEffect(
-              impactP,
-              this.p1HitEffect.colors,
-              14 + this.p1HitEffect.sparkCountBonus,
-              this.p1HitEffect.ringColor,
-              this.p1HitEffect.scaleBoost,
-              dirX
-            );
-          } else {
-            this.physics.spawnHitSparks(impactP, false, 12);
-          }
-          soundEngine.playKick();
-          attacker.action = 'kick';
-          attacker.actionTimer = 0;
-          attacker.actionDuration = 0.28;
-          attacker.hasHitThisSwing = true;
-          defender.action = 'hitstun';
-          defender.actionTimer = 0;
-          defender.actionDuration = 0.36;
-          defender.hitFlashTimer = 0.2;
-          defender.body.velocity.set(dirX * 2.2, 0.8, 0);
-          attacker.combo += 1;
-          attacker.comboDamage += Math.round(kickDmg);
-          attacker.comboResetTimer = isTraining ? 2.6 : 2.0;
-          if (isTraining) {
-            attacker.superMeter = Math.min(100, attacker.superMeter + 10);
-          } else {
-            this.awardCombatShakti(attacker, attackerIdx === this.localPlayerIndex, 7);
-            this.awardCombatShakti(defender, defenderIdx === this.localPlayerIndex, 3);
-          }
-          this.hitstopTimer = 0.055;
-          this.cameraShake = 0.26;
-          this.pushCallout('GRAB KICK!', '#34d399');
-          if (!isTraining && defender.health <= 0) {
-            this.triggerGrabLethalKo(attackerIdx, defenderIdx, impactP, dirX, 'kick');
-            break;
-          }
-          this.activeGrabSeq = {
-            attackerIdx,
-            defenderIdx,
-            variant: 'kick_punch',
-            timer: 0,
-            step: 0,
-            anchorX: attacker.body.position.x,
-            dirX,
-          };
-          this.emitHudSnapshot();
-          break;
-        }
-      }
-
       const impactPos = new THREE.Vector3(
         (attacker.body.position.x + defender.body.position.x) * 0.5,
         Math.max(defender.body.position.y, 0) +
@@ -1688,7 +1837,8 @@ export class GameEngine {
       if (isImpossibleAttacker) dmg *= 1.26;
       else if (isHardAttacker) dmg *= 1.15;
       if (isCounter) dmg *= 1.2;
-      if (blocked) dmg *= 0.22;
+      // Active Block Shield reduces incoming damage by 85%
+      if (blocked) dmg *= 0.15;
 
       const isTraining = this.matchMode === 'training';
       if (isTraining) {
@@ -1729,17 +1879,31 @@ export class GameEngine {
         triggerHaptic('block');
         this.hitstopTimer = 0.04;
         this.cameraShake = 0.1;
+        this.superVfx.spawnBlockShield(
+          defender.body.position.x,
+          Math.max(defender.body.position.y, 0) + 1.15,
+          -dirX
+        );
         this.pushCallout('BLOCKED', '#38bdf8');
+        this.pushFloatingCallout('BLOCK!', '#38bdf8', 'block', defender.body.position.x, 2.08);
         this.trollComment = `@KeyboardWarrior: Solid defence by ${defender.config.name}!`;
       } else if (isSweep) {
         soundEngine.playKick();
         soundEngine.playHeavyThud(1.05);
         triggerHaptic('knockdown');
         this.hitstopTimer = 0.08;
-        this.cameraShake = 0.34;
+        this.cameraShake = 0.36;
         this.superVfx.spawnGroundShockwave(impactPos.x, '#facc15', 3.1, 0.5);
-        this.physics.spawnLandingDust(new THREE.Vector3(impactPos.x, 0, 0), 12);
-        this.pushCallout(isCounter ? 'COUNTER!' : 'SWEEP TRIP!', isCounter ? '#facc15' : '#fb923c');
+        this.physics.spawnDustRing(new THREE.Vector3(impactPos.x, 0, 0), 16, 0.28, 3.8);
+        const callText = isCounter ? 'COUNTER!' : 'SWEEP TRIP!';
+        this.pushCallout(callText, isCounter ? '#facc15' : '#fb923c');
+        this.pushFloatingCallout(
+          callText,
+          isCounter ? '#facc15' : '#fb923c',
+          isCounter ? 'counter' : 'move',
+          attacker.body.position.x,
+          2.1
+        );
         this.liveTicker = `LOW SWEEP! ${attacker.config.name} trips ${defender.config.name}!`;
         this.trollComment = `@MemeBazar: BHAI SWEEP OP! Seedha zameen pe gira!`;
       } else if (act === 'kick') {
@@ -1752,17 +1916,21 @@ export class GameEngine {
           this.superVfx.spawnCounterRing(impactPos.x, impactPos.y, 0.56);
           soundEngine.playCrowdCheer(0.82);
         }
+        const moveLabel = this.getMoveCalloutLabel(attacker, act, isCrouchUppercut, isAirAttack);
+        this.pushFloatingCallout(
+          isCounter ? 'COUNTER!' : moveLabel,
+          isCounter ? '#facc15' : '#fb923c',
+          isCounter ? 'counter' : 'move',
+          attacker.body.position.x,
+          2.12
+        );
         if (isCounter) {
           this.pushCallout('COUNTER!', '#facc15');
         } else if (isAirKick) {
           this.pushCallout('FLYING KICK!', '#f97316');
           this.trollComment = `@ShowdownLive: KYA FLYING KICK THA YAR!!`;
         } else {
-          const heavyCallouts = ['ROASTED!', 'DEMONETIZED!', 'CLUTCH!'];
-          this.pushCallout(
-            heavyCallouts[(attacker.combo + Math.floor(this.elapsed * 3)) % heavyCallouts.length],
-            '#fb923c'
-          );
+          this.pushCallout(moveLabel, '#fb923c');
         }
       } else {
         const step = act === 'punch3' ? 3 : act === 'punch2' ? 2 : 1;
@@ -1775,18 +1943,22 @@ export class GameEngine {
         }
         this.hitstopTimer = isCrouchUppercut ? 0.092 : step === 3 ? 0.075 : 0.042;
         this.cameraShake = isCrouchUppercut ? 0.44 : step === 3 ? 0.32 : 0.16;
+        const moveLabel = this.getMoveCalloutLabel(attacker, act, isCrouchUppercut, isAirAttack);
+        this.pushFloatingCallout(
+          isCounter ? 'COUNTER!' : moveLabel,
+          isCounter || isCrouchUppercut ? '#facc15' : '#38bdf8',
+          isCounter ? 'counter' : 'move',
+          attacker.body.position.x,
+          2.08
+        );
         if (isCrouchUppercut) {
           this.superVfx.spawnGroundShockwave(impactPos.x, '#facc15', 3.4, 0.56);
-          this.physics.spawnLandingDust(new THREE.Vector3(attacker.body.position.x, 0, 0), 10);
-          this.pushCallout(isCounter ? 'COUNTER!' : 'UPPERCUT!', '#facc15');
+          this.physics.spawnLandingDust(new THREE.Vector3(attacker.body.position.x, 0, 0), 12);
+          this.pushCallout(isCounter ? 'COUNTER!' : moveLabel, '#facc15');
         } else if (isCounter) {
           this.pushCallout('COUNTER!', '#facc15');
-        } else if (isAirAttack) {
-          this.pushCallout('AIR PUNCH!', '#38bdf8');
-        } else if (attacker.isCrouchAttack) {
-          this.pushCallout('LOW PUNCH!', '#38bdf8');
         } else if (step === 3) {
-          this.pushCallout('ROASTED!', '#f59e0b');
+          this.pushCallout(moveLabel, '#f59e0b');
         }
       }
 
@@ -1919,10 +2091,36 @@ export class GameEngine {
             soundEngine.playCrowdCheer(0.75);
           }
         }
+        if (attackerIdx === 0 && attacker.combo > this.p1MaxComboInMatch) {
+          this.p1MaxComboInMatch = attacker.combo;
+        }
         if (!isLethalHit && attacker.combo >= 3) {
           this.pushCallout(`CLUTCH ${attacker.combo}x!`, '#facc15');
           this.liveTicker = `TRENDING: ${attacker.config.name} lands a ${attacker.combo}x Combo!`;
           this.trollComment = `@SuperChatOP: ${attacker.combo}x COMBO!! ${attacker.config.name} ON FIRE!`;
+          if (
+            this.matchMode !== 'online_2p' &&
+            this.matchPhase === 'fighting' &&
+            this.actors[0]?.body &&
+            this.actors[1]?.body
+          ) {
+            const needHeal =
+              this.actors[0].health / Math.max(1, this.actors[0].maxHealth) < 0.55 ||
+              this.actors[1].health / Math.max(1, this.actors[1].maxHealth) < 0.55;
+            const spawned = this.powerUps.trySpawnFromCrowd(
+              this.actors[0].body.position.x,
+              this.actors[1].body.position.x,
+              needHeal
+            );
+            if (spawned) {
+              soundEngine.playCrowdCheer(0.65);
+              if (spawned === 'chai') {
+                this.pushCallout('CROWD THREW CHAI!', '#34d399');
+              } else {
+                this.pushCallout('SHAKTI ORB DROP!', '#facc15');
+              }
+            }
+          }
         }
         const otherIdx: 0 | 1 = attackerIdx === 0 ? 1 : 0;
         if (
@@ -1945,10 +2143,10 @@ export class GameEngine {
             ? 'knockdown'
             : isGrab
               ? 'grabbed'
-              : isSweep || isCrouchUppercut || isAirKick
+              : isSweep || isCrouchUppercut || isAirKick || act === 'kick'
                 ? 'knockdown'
                 : 'hitstun';
-        if (isSuper || isCrouchUppercut || isAirKick) {
+        if (isSuper || isCrouchUppercut || isAirKick || isSweep) {
           defender.isBlocking = false;
           defender.isBackBlocking = false;
           defender.wasAirborne = true;
@@ -1961,13 +2159,13 @@ export class GameEngine {
             : isAirKick
               ? 0.78
               : isCrouchUppercut
-                ? 0.74
+                ? 0.78
                 : isSweep
-                  ? 0.76
+                  ? 0.78
                   : isGrab
                     ? 0.52
                     : act === 'kick'
-                      ? 0.44
+                      ? 0.68
                       : 0.26;
       }
 
@@ -1979,34 +2177,34 @@ export class GameEngine {
         0.92 + ((attackerMass - 68) / 135) + (attacker.config.stats.power - 5) * 0.028;
 
       let knockSpeed = isSuper
-        ? 15.8
+        ? 14.5
         : isGrab
-          ? 10.2
+          ? 10.0
           : isAirKick
-            ? 12.2
+            ? 9.8
             : isCrouchUppercut
-              ? 5.4
+              ? 4.2
               : isSweep
-                ? 5.2
+                ? 4.6
                 : act === 'kick'
-                  ? 11.4
+                  ? 7.8
                   : act === 'punch3'
-                    ? 8.9
+                    ? 7.2
                     : blocked
-                      ? 2.25
-                      : 3.85;
+                      ? 3.4
+                      : 3.6;
       let liftY = isSuper
         ? 7.8
         : isGrab
           ? 5.3
           : isCrouchUppercut
-            ? 9.0
+            ? 9.4
             : isSweep
-              ? 4.6
+              ? 5.8
               : act === 'kick'
                 ? isAirKick
-                  ? 5.4
-                  : 2.85
+                  ? 5.6
+                  : 2.6
                 : act === 'punch3'
                   ? isAirAttack
                     ? 3.2
@@ -2046,12 +2244,21 @@ export class GameEngine {
         this.finalBlowImpactPos.copy(impactPos);
         this.finalBlowWasSuper = isSuper || this.superCinematicTimer > 0;
         this.finalBlowIsMatchWin = isMatchWin;
+        this.finalBlowDuration = isMatchWin ? 1.55 : 1.3;
         this.finalBlowComboCount = finisherCombo;
         this.finalBlowLoserCollapsed = false;
+        this.koOutcomeLabel =
+          this.matchMode === 'training'
+            ? ''
+            : attackerIdx === this.localPlayerIndex
+              ? 'YOU WIN!'
+              : 'YOU LOSE!';
         this.finalBlowVariant =
           (this.round + finisherCombo + (act === 'kick' ? 1 : act === 'super' ? 2 : 0)) % 3;
 
         this.superCinematicTimer = 0;
+        this.superFreezeTimer = 0;
+        this.superPendingVfx = null;
         if (!this.finalBlowWasSuper) {
           soundEngine.stopActiveVoice();
         }
@@ -2122,11 +2329,20 @@ export class GameEngine {
     this.finalBlowImpactPos.copy(impactPos);
     this.finalBlowWasSuper = false;
     this.finalBlowIsMatchWin = isMatchWin;
+    this.finalBlowDuration = isMatchWin ? 1.55 : 1.3;
     this.finalBlowComboCount = finisherCombo;
     this.finalBlowLoserCollapsed = false;
+    this.koOutcomeLabel =
+      this.matchMode === 'training'
+        ? ''
+        : attackerIdx === this.localPlayerIndex
+          ? 'YOU WIN!'
+          : 'YOU LOSE!';
     this.finalBlowVariant = (this.round + finisherCombo + (moveKind === 'slam' ? 2 : 1)) % 3;
 
     this.superCinematicTimer = 0;
+    this.superFreezeTimer = 0;
+    this.superPendingVfx = null;
     this.hitstopTimer = isMatchWin ? 0.18 : 0.14;
     this.cameraShake = isMatchWin ? 0.96 : 0.85;
     this.bubbleTimers = [0, 0];
@@ -2167,63 +2383,6 @@ export class GameEngine {
     this.emitHudSnapshot();
   }
 
-  private applyGrabDamage(
-    attacker: FighterActor,
-    defender: FighterActor,
-    baseDmg: number,
-    slamLabel: string | null,
-    knockdownAfter: boolean,
-    dirX: number,
-    impactY: number
-  ): boolean {
-    const powerFactor = 0.8 + attacker.config.stats.power * 0.05;
-    const defenseFactor = Math.max(0.68, 1.12 - defender.config.stats.defense * 0.032);
-    const dmg = baseDmg * powerFactor * defenseFactor;
-    const isTraining = this.matchMode === 'training';
-    defender.health = isTraining
-      ? Math.max(1, defender.health - dmg)
-      : Math.max(0, defender.health - dmg);
-    const hitDmg = Math.round(dmg);
-    attacker.combo += 1;
-    attacker.comboDamage += hitDmg;
-    attacker.comboResetTimer = isTraining ? 2.6 : 2.2;
-    if (isTraining) {
-      attacker.superMeter = Math.min(100, attacker.superMeter + 8);
-    } else {
-      this.awardCombatShakti(attacker, attacker === this.actors[this.localPlayerIndex], 6);
-      this.awardCombatShakti(defender, defender === this.actors[this.localPlayerIndex], 2);
-    }
-    defender.hitFlashTimer = 0.24;
-    if (knockdownAfter) {
-      defender.action = 'knockdown';
-      defender.actionTimer = 0;
-      defender.actionDuration = 0.85;
-      defender.body?.velocity.set(dirX * 6.8, 4.4, 0);
-    }
-    const impactPos = new THREE.Vector3(
-      defender.body?.position.x ?? attacker.body?.position.x ?? 0,
-      Math.max(0.12, impactY),
-      0
-    );
-    this.physics.spawnLandingDust(new THREE.Vector3(impactPos.x, 0, 0), knockdownAfter ? 22 : 14);
-    if (attacker === this.actors[this.localPlayerIndex] && this.p1HitEffect) {
-      this.physics.spawnCustomHitEffect(
-        impactPos,
-        this.p1HitEffect.colors,
-        (knockdownAfter ? 22 : 12) + this.p1HitEffect.sparkCountBonus,
-        this.p1HitEffect.ringColor,
-        this.p1HitEffect.scaleBoost,
-        dirX
-      );
-    } else {
-      this.physics.spawnHitSparks(impactPos, knockdownAfter, knockdownAfter ? 22 : 12);
-    }
-    if (slamLabel) {
-      this.pushCallout(slamLabel, knockdownAfter ? '#facc15' : '#34d399');
-    }
-    return !isTraining && defender.health <= 0;
-  }
-
   private awardCombatShakti(actor: FighterActor, isLocalPlayer: boolean, gain: number): void {
     if (this.matchMode === 'training') return;
     if (gain <= 0) return;
@@ -2249,99 +2408,43 @@ export class GameEngine {
     }
 
     seq.timer += dt;
+    const t = seq.timer;
+    const d = seq.dirX;
 
-    if (seq.variant === 'kick_punch') {
-      if (seq.step === 0 && seq.timer >= 0.24) {
-        seq.step = 1;
-        attacker.action = 'punch3';
-        attacker.actionTimer = 0;
-        attacker.actionDuration = 0.3;
-        attacker.hasHitThisSwing = true;
-        soundEngine.playPunch(3);
-        this.hitstopTimer = 0.08;
-        this.cameraShake = 0.44;
-        const impactPos = new THREE.Vector3(
-          (attacker.body.position.x + defender.body.position.x) * 0.5,
-          1.15,
-          0
-        );
-        this.superVfx.spawnGroundShockwave(impactPos.x, '#34d399', 2.8, 0.48);
-        const lethal = this.applyGrabDamage(
-          attacker,
-          defender,
-          12,
-          'KICK → PUNCH!',
-          true,
-          seq.dirX,
-          1.1
-        );
-        this.activeGrabSeq = null;
-        if (lethal) {
-          this.triggerGrabLethalKo(seq.attackerIdx, seq.defenderIdx, impactPos, seq.dirX, 'punch');
-        }
-        this.emitHudSnapshot();
-      }
-      return;
-    }
-
-    // Exact Sansad Showdown 'Great Patki!' Hand-Locked Whip-Slam: Chest Lock -> Overhead Lift -> Left Mat -> Overhead -> Right Mat -> Overhead -> Final Left Slam!
     attacker.body.position.set(seq.anchorX, 0.02, 0);
     attacker.body.velocity.set(0, 0, 0);
 
-    const t = seq.timer;
-    const d = seq.dirX;
+    // 3-Phase Cinematic Patki Body Slam:
+    // Phase 1 (0.00 - 0.35s): Grab & Lift overhead while rotating smoothly
+    // Phase 2 (0.35 - 0.60s): Violent slam straight down onto arena floor (y = 0) flat on back
+    // Phase 3 (0.60 - 1.00s): Ground impact (22 HP, bass boom, dust ring, comic banner) + bounce
     let dxOff = d * 0.72;
     let yPos = 0.04;
     let flipZ = 0;
-    let grabElev = 0.52;
+    let grabElev = 0.45;
 
-    if (t < 0.18) {
-      // Phase 1: Hands lock firmly onto opponent's arms/wrists face-to-face!
-      const p = t / 0.18;
-      dxOff = THREE.MathUtils.lerp(d * 0.78, d * 0.66, p);
-      yPos = THREE.MathUtils.lerp(0.02, 0.16, p);
-      flipZ = THREE.MathUtils.lerp(0, d * 0.14, p);
-      grabElev = THREE.MathUtils.lerp(0.52, 0.62, p);
-    } else if (t < 0.36) {
-      // Phase 2: Hoist opponent tightly straight OVERHEAD right above attacker's hands
-      const p = (t - 0.18) / 0.18;
-      dxOff = THREE.MathUtils.lerp(d * 0.66, -d * 0.24, p);
-      yPos = THREE.MathUtils.lerp(0.16, 2.02, Math.sin(p * Math.PI * 0.5));
-      flipZ = THREE.MathUtils.lerp(d * 0.14, d * Math.PI * 0.85, p);
-      grabElev = THREE.MathUtils.lerp(0.62, 1.0, p);
-    } else if (t < 0.52) {
-      // Phase 3: Bend deep & slam opponent flat onto LEFT mat within arm reach (-1.04m)
-      const p = (t - 0.36) / 0.16;
-      dxOff = THREE.MathUtils.lerp(-d * 0.24, -d * 1.04, p);
-      yPos = THREE.MathUtils.lerp(2.02, 0.2, p * p);
-      flipZ = THREE.MathUtils.lerp(d * Math.PI * 0.85, d * Math.PI * 0.5, p);
-      grabElev = THREE.MathUtils.lerp(1.0, 0.0, p);
-    } else if (t < 0.84) {
-      // Phase 4: Whip tightly UP overhead -> RIGHT mat (arms follow opponent hand the whole arc!)
-      const p = (t - 0.52) / 0.32;
-      dxOff = THREE.MathUtils.lerp(-d * 1.04, d * 1.04, p);
-      const liftArc = Math.sin(p * Math.PI);
-      yPos = 0.2 + liftArc * 2.05;
-      flipZ = THREE.MathUtils.lerp(d * Math.PI * 0.5, d * Math.PI * 1.5, p);
-      grabElev = liftArc;
-    } else if (t < 0.96) {
-      // Phase 5: Slam hold on RIGHT mat
-      const p = (t - 0.84) / 0.12;
-      dxOff = d * 1.04;
-      yPos = 0.2 + Math.sin(p * Math.PI) * 0.18;
-      flipZ = d * Math.PI * 1.5;
-      grabElev = 0.0;
-    } else if (t < 1.28) {
-      // Phase 6: Final whip overhead RIGHT -> LEFT finisher slam!
-      const p = (t - 0.96) / 0.32;
-      dxOff = THREE.MathUtils.lerp(d * 1.04, -d * 1.08, p);
-      const liftArc = Math.sin(p * Math.PI);
-      yPos = 0.2 + liftArc * 2.18;
-      flipZ = THREE.MathUtils.lerp(d * Math.PI * 1.5, d * Math.PI * 0.5, p);
-      grabElev = liftArc;
+    if (t < 0.35) {
+      // Phase 1: Grab & Lift high overhead (0.35s)
+      const p = t / 0.35;
+      const easeOut = 1 - Math.pow(1 - p, 2.2);
+      dxOff = THREE.MathUtils.lerp(d * 0.74, 0, easeOut);
+      yPos = THREE.MathUtils.lerp(0.06, 2.42, easeOut);
+      flipZ = THREE.MathUtils.lerp(0, d * Math.PI * 0.96, easeOut);
+      grabElev = THREE.MathUtils.lerp(0.42, 1.0, easeOut);
+    } else if (t < 0.6) {
+      // Phase 2: Slam forcefully down onto arena floor flat on their back (0.25s)
+      const p = (t - 0.35) / 0.25;
+      const slamCurve = p * p;
+      dxOff = THREE.MathUtils.lerp(0, -d * 1.18, p);
+      yPos = THREE.MathUtils.lerp(2.42, 0.08, slamCurve);
+      flipZ = THREE.MathUtils.lerp(d * Math.PI * 0.96, d * Math.PI * 0.5, p);
+      grabElev = THREE.MathUtils.lerp(1.0, 0.0, slamCurve);
     } else {
-      dxOff = -d * 1.08;
-      yPos = 0.2;
+      // Phase 3: Impact bounce & settle flat on back (0.40s)
+      const p = Math.min(1, (t - 0.6) / 0.4);
+      dxOff = THREE.MathUtils.lerp(-d * 1.18, -d * 1.28, p);
+      const bounce = p < 0.62 ? Math.sin((p / 0.62) * Math.PI) * 0.38 : 0;
+      yPos = 0.08 + bounce;
       flipZ = d * Math.PI * 0.5;
       grabElev = 0.0;
     }
@@ -2352,66 +2455,81 @@ export class GameEngine {
     defender.body.velocity.set(0, 0, 0);
     defender.action = 'grabbed';
     attacker.action = 'grab';
-    attacker.facingYaw = Math.abs(dxOff) > 0.1 ? (dxOff >= 0 ? 1.02 : -1.02) : attacker.facingYaw;
+    attacker.facingYaw =
+      Math.abs(dxOff) > 0.14 ? (dxOff >= 0 ? Math.PI / 2 : -Math.PI / 2) : attacker.facingYaw;
 
-    if (seq.step === 0 && t >= 0.52) {
+    // Trigger heavy impact right at Phase 2 -> Phase 3 transition (t = 0.60s)
+    if (seq.step === 0 && t >= 0.6) {
       seq.step = 1;
-      soundEngine.playMatSlam(1.0);
-      this.cameraShake = 0.52;
-      this.hitstopTimer = 0.055;
-      this.superVfx.spawnGroundShockwave(defender.body.position.x, '#facc15', 2.8, 0.48);
-      const lethal = this.applyGrabDamage(attacker, defender, 8, 'PATKI!', false, -d, 0.2);
-      if (lethal) {
-        this.triggerGrabLethalKo(
-          seq.attackerIdx,
-          seq.defenderIdx,
-          new THREE.Vector3(defender.body.position.x, 0.3, 0),
-          -d,
-          'slam'
-        );
+      const isTraining = this.matchMode === 'training';
+      const patkiDmg = 22;
+      defender.health = isTraining
+        ? Math.max(1, defender.health - patkiDmg)
+        : Math.max(0, defender.health - patkiDmg);
+
+      attacker.combo += 1;
+      attacker.comboDamage += patkiDmg;
+      attacker.comboResetTimer = isTraining ? 2.6 : 2.2;
+      if (attacker.combo > this.p1MaxComboInMatch && seq.attackerIdx === 0) {
+        this.p1MaxComboInMatch = attacker.combo;
       }
-      this.emitHudSnapshot();
-    } else if (seq.step === 1 && t >= 0.84) {
-      seq.step = 2;
-      soundEngine.playMatSlam(1.16);
-      this.cameraShake = 0.65;
-      this.hitstopTimer = 0.06;
-      this.superVfx.spawnGroundShockwave(defender.body.position.x, '#facc15', 3.2, 0.5);
-      const lethal = this.applyGrabDamage(attacker, defender, 8, 'PHIR SE!', false, d, 0.2);
-      if (lethal) {
-        this.triggerGrabLethalKo(
-          seq.attackerIdx,
-          seq.defenderIdx,
-          new THREE.Vector3(defender.body.position.x, 0.3, 0),
-          d,
-          'slam'
-        );
+      if (isTraining) {
+        attacker.superMeter = Math.min(100, attacker.superMeter + 16);
+      } else {
+        this.awardCombatShakti(attacker, seq.attackerIdx === this.localPlayerIndex, 12);
+        this.awardCombatShakti(defender, seq.defenderIdx === this.localPlayerIndex, 5);
       }
-      this.emitHudSnapshot();
-    } else if (seq.step === 2 && t >= 1.28) {
-      seq.step = 3;
-      soundEngine.playMatSlam(1.32);
-      soundEngine.playPunch(3);
+      defender.hitFlashTimer = 0.28;
+
+      const impactPos = new THREE.Vector3(defender.body.position.x, 0.16, 0);
+      soundEngine.playPatkiSlam();
+      triggerHaptic('knockdown');
+      this.hitstopTimer = 0.09;
       this.cameraShake = 0.88;
-      this.hitstopTimer = 0.1;
-      const impactPos = new THREE.Vector3(defender.body.position.x, 0.3, 0);
-      this.superVfx.spawnGroundShockwave(impactPos.x, '#facc15', 4.1, 0.65);
-      const lethal = this.applyGrabDamage(
-        attacker,
-        defender,
-        12,
-        'GREAT PATKI! 3/3',
-        true,
-        -d,
-        0.25
-      );
+      this.cameraFovPunch = Math.max(this.cameraFovPunch, 3.2);
+      this.exposurePulse = Math.max(this.exposurePulse, 0.22);
+
+      // Spawn crisp 3D ring of dust particles on floor + golden shockwave
+      this.physics.spawnDustRing(new THREE.Vector3(impactPos.x, 0, 0), 26, 0.34, 5.8);
+      this.superVfx.spawnGroundShockwave(impactPos.x, '#facc15', 4.1, 0.58);
+      if (seq.attackerIdx === this.localPlayerIndex && this.p1HitEffect) {
+        this.physics.spawnCustomHitEffect(
+          impactPos,
+          this.p1HitEffect.colors,
+          24 + this.p1HitEffect.sparkCountBonus,
+          this.p1HitEffect.ringColor,
+          this.p1HitEffect.scaleBoost,
+          -d
+        );
+      } else {
+        this.physics.spawnHitSparks(impactPos, true, 24);
+      }
+
+      // Bold comic text banner right above the fighter ("DHOBI PATKI!" or "ZAMEEN PATKI!")
+      this.pushCallout(seq.bannerName, '#facc15');
+      this.pushFloatingCallout(seq.bannerName, '#facc15', 'patki', impactPos.x, 2.25);
+      this.liveTicker = `${seq.bannerName} ${attacker.config.name} body-slams ${defender.config.name} for 22 DMG!`;
+      this.trollComment = `@SansadFans: ${seq.bannerName}!! UTHA KE ZAMEEN PE PATAK DIYA!!`;
+
+      if (!isTraining && defender.health <= 0) {
+        this.triggerGrabLethalKo(seq.attackerIdx, seq.defenderIdx, impactPos, -d, 'slam');
+        return;
+      }
+      this.emitHudSnapshot();
+    }
+
+    // End sequence after 1.00s: thrown fighter stays knocked down on ground for 0.8s, then rolls up with invuln frames
+    if (t >= 1.0) {
       attacker.action = 'idle';
       attacker.actionTimer = 0;
       attacker.actionDuration = 0;
+      defender.action = 'knockdown';
+      defender.actionTimer = 0;
+      defender.actionDuration = 0.8;
+      defender.wasAirborne = false;
+      defender.body.position.y = 0.02;
+      defender.body.velocity.set(0, 0, 0);
       this.activeGrabSeq = null;
-      if (lethal) {
-        this.triggerGrabLethalKo(seq.attackerIdx, seq.defenderIdx, impactPos, d, 'slam');
-      }
       this.emitHudSnapshot();
     }
   }
@@ -2469,6 +2587,7 @@ export class GameEngine {
       }
 
       actor.hitFlashTimer = Math.max(0, actor.hitFlashTimer - dt);
+      actor.invulnTimer = Math.max(0, actor.invulnTimer - dt);
       actor.punchChainWindow = Math.max(0, actor.punchChainWindow - dt);
       if (actor.comboResetTimer > 0) {
         actor.comboResetTimer -= dt;
@@ -2505,6 +2624,10 @@ export class GameEngine {
             if (actor.health <= 0) {
               actor.action = 'knockdown';
             } else {
+              if (actor.action === 'knockdown') {
+                // Brief wakeup invulnerability frames after getting up from sweep/uppercut/patki!
+                actor.invulnTimer = 0.6;
+              }
               actor.action = actor.body.position.y > 0.2 ? 'jump' : 'idle';
             }
             actor.isHovering = false;
@@ -2552,7 +2675,7 @@ export class GameEngine {
             soundEngine.playMatSlam(Math.min(1.15, slamSpeed / 9.5));
             this.cameraShake = Math.max(this.cameraShake, 0.24);
             if ((actor.action === 'knockdown' || actor.health <= 0) && slamSpeed > 6.8) {
-              actor.body.velocity.y = Math.min(2.2, slamSpeed * 0.18);
+              actor.body.velocity.y = Math.min(1.6, slamSpeed * 0.16);
             }
           }
           actor.wasAirborne = false;
@@ -2609,7 +2732,7 @@ export class GameEngine {
         const hoverPeak = actor.superHoverHeight + Math.sin(this.simElapsed * 5.2 + i * 1.3) * 0.18;
         const targetHoverY = THREE.MathUtils.lerp(hoverPeak, 0.02, descendBlend);
         const errY = targetHoverY - actor.body.position.y;
-        const springAccelY = errY * 62 - actor.body.velocity.y * 11 + ARENA_GRAVITY;
+        const springAccelY = errY * 62 - actor.body.velocity.y * 11 + ARENA_GRAVITY * this.chaosGravityScale;
         actor.body.velocity.y = THREE.MathUtils.clamp(
           actor.body.velocity.y + springAccelY * dt,
           -14,
@@ -2633,7 +2756,7 @@ export class GameEngine {
         this.matchPhase === 'fighting' &&
         this.superCinematicTimer <= 0 &&
         !this.finalBlowActive &&
-        this.activeGrabSeq?.variant !== 'triple_slam' &&
+        this.activeGrabSeq?.variant !== 'patki_slam' &&
         !['hitstun', 'grabbed', 'knockdown', 'dash', 'super'].includes(actor.action);
 
       const dirToOpp = opp?.body
@@ -2691,12 +2814,14 @@ export class GameEngine {
               const desiredVy = 0.55 + Math.sin(this.elapsed * 10) * 0.22;
               actor.body.velocity.y =
                 THREE.MathUtils.lerp(actor.body.velocity.y, desiredVy, Math.min(1, dt * 14)) +
-                ARENA_GRAVITY * dt * 0.88;
+                ARENA_GRAVITY * this.chaosGravityScale * dt * 0.88;
             } else {
               actor.isHovering = false;
             }
 
-            const topSpeed = 9.0 + (actor.config.stats.speed - 5) * 0.22;
+            const topSpeed =
+              (9.0 + (actor.config.stats.speed - 5) * 0.22) *
+              this.chaosSpeedMult;
             if (Math.abs(input.x) > 0.1) {
               actor.body.velocity.x = THREE.MathUtils.lerp(
                 actor.body.velocity.x,
@@ -2772,14 +2897,45 @@ export class GameEngine {
         while (diff < -Math.PI) diff += Math.PI * 2;
         actor.facingYaw += diff * Math.min(1, dt * 8);
       } else if (actor.action !== 'knockdown' && opp?.body) {
-        const dx = opp.body.position.x - actor.body.position.x;
-        if (Math.abs(dx) > 0.15) {
-          // 3/4 arcade fighting stance so both face & torso stay angled visibly toward player camera
-          const targetYaw = dx >= 0 ? 1.02 : -1.02;
+        const isHumanFighter =
+          i === this.localPlayerIndex || (this.matchMode === 'online_2p' && i !== this.localPlayerIndex);
+        const isAttacking =
+          actor.action === 'kick' ||
+          actor.action === 'sweep' ||
+          actor.action === 'punch1' ||
+          actor.action === 'punch2' ||
+          actor.action === 'punch3' ||
+          actor.action === 'grab';
+        const yawMag = isAttacking ? Math.PI / 2 : 1.48;
+        let desiredDir: number | null = null;
+
+        if (isHumanFighter && this.matchPhase === 'fighting' && !isAttacking) {
+          const moveInput = this.readMoveInput(i as 0 | 1);
+          if (actor.isBlocking) {
+            // Keep shield turned toward the opponent when holding the Block button
+            const dx = opp.body.position.x - actor.body.position.x;
+            if (Math.abs(dx) > 0.15) desiredDir = dx >= 0 ? 1 : -1;
+          } else if (Math.abs(moveInput.x) > 0.12) {
+            // Turn freely left or right to match player movement direction
+            desiredDir = moveInput.x > 0 ? 1 : -1;
+          } else {
+            // Keep facing the last direction the player turned
+            desiredDir = Math.sin(actor.facingYaw) >= 0 ? 1 : -1;
+          }
+        } else if (isHumanFighter && isAttacking) {
+          // Stay locked squarely in the direction of the current attack
+          desiredDir = Math.sin(actor.facingYaw) >= 0 ? 1 : -1;
+        } else {
+          const dx = opp.body.position.x - actor.body.position.x;
+          if (Math.abs(dx) > 0.15) desiredDir = dx >= 0 ? 1 : -1;
+        }
+
+        if (desiredDir !== null) {
+          const targetYaw = desiredDir >= 0 ? yawMag : -yawMag;
           let diff = targetYaw - actor.facingYaw;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          actor.facingYaw += diff * Math.min(1, dt * 14);
+          actor.facingYaw += diff * Math.min(1, dt * (isAttacking ? 26 : 18));
         }
       }
 
@@ -2790,7 +2946,7 @@ export class GameEngine {
         actor.rig.headGroup.rotation.y,
         actor.action === 'knockdown' || actor.action === 'victory'
           ? 0
-          : -Math.sign(actor.facingYaw) * 0.24,
+          : -Math.sign(actor.facingYaw) * 0.28,
         Math.min(1, dt * 10)
       );
       actor.rig.headGroup.rotation.z = 0;
@@ -2815,9 +2971,10 @@ export class GameEngine {
 
       const speedHoriz = Math.abs(actor.body.velocity.x);
       const progress = actor.actionDuration > 0 ? Math.min(1, actor.actionTimer / actor.actionDuration) : 0;
+      const isEntrancePose = this.matchPhase === 'intro' && this.introTimer > 1.05;
       animateFighterRig(
         actor.rig,
-        actor.action,
+        isEntrancePose ? 'victory' : actor.action,
         progress,
         Math.min(1, speedHoriz / 8.5),
         this.simElapsed + i * 1.1,
@@ -2828,14 +2985,14 @@ export class GameEngine {
         this.fighterBubbles[i as 0 | 1].visible,
         actor.isHovering || actor.action === 'super',
         actor.isCrouchAttack,
-        actor.body.position.y > 0.25,
-        this.activeGrabSeq?.variant === 'triple_slam' && this.activeGrabSeq.attackerIdx === i
+        actor.action === 'knockdown' ? actor.body.position.y > 0.55 : actor.body.position.y > 0.25,
+        this.activeGrabSeq?.variant === 'patki_slam' && this.activeGrabSeq.attackerIdx === i
           ? (this.activeGrabSeq.grabElevation ?? 0.5)
           : 0.5,
         actor.hitKind,
-        0
+        i
       );
-      if (this.activeGrabSeq?.variant === 'triple_slam' && this.activeGrabSeq.defenderIdx === i) {
+      if (this.activeGrabSeq?.variant === 'patki_slam' && this.activeGrabSeq.defenderIdx === i) {
         actor.rig.root.rotation.set(0, 0, this.activeGrabSeq.defenderFlipZ ?? 0);
         actor.rig.bodyPivot.rotation.set(0, 0, 0);
         actor.rig.bodyPivot.position.y = 0;
@@ -2851,7 +3008,7 @@ export class GameEngine {
     // Spring-damped horizontal pushbox spacing + clean airborne slide-off (prevents landing on opponent's head)
     const a1 = this.actors[0];
     const a2 = this.actors[1];
-    if (a1?.body && a2?.body && this.activeGrabSeq?.variant !== 'triple_slam') {
+    if (a1?.body && a2?.body && this.activeGrabSeq?.variant !== 'patki_slam') {
       const yDiff = Math.abs(a1.body.position.y - a2.body.position.y);
       const dx = a2.body.position.x - a1.body.position.x;
       const absDx = Math.abs(dx);
@@ -2921,15 +3078,15 @@ export class GameEngine {
       const step: '3' | '2' | '1' | 'FIGHT!' =
         this.introTimer > 1.7
           ? '3'
-          : this.introTimer > 1.1
+          : this.introTimer > 1.15
             ? '2'
-            : this.introTimer > 0.5
+            : this.introTimer > 0.65
               ? '1'
               : 'FIGHT!';
       if (step !== this.lastCountdownStep) {
         this.lastCountdownStep = step;
         const roundLabel = this.round >= 3 ? 'FINAL ROUND' : `ROUND ${this.round}`;
-        this.bannerText = step === 'FIGHT!' ? 'FIGHT!' : `${roundLabel} · ${step}`;
+        this.bannerText = step === 'FIGHT!' ? `${roundLabel} — FIGHT!` : `${roundLabel}`;
         soundEngine.playCountdownTone(step);
         if (step === 'FIGHT!') {
           soundEngine.playFightCall(this.round);
@@ -2940,6 +3097,16 @@ export class GameEngine {
         this.matchPhase = 'fighting';
         this.bannerText = '';
         this.emitHudSnapshot();
+      }
+      return;
+    }
+
+    if (this.matchPhase === 'match_end') {
+      if (this.matchSummaryDelayTimer > 0) {
+        this.matchSummaryDelayTimer = Math.max(0, this.matchSummaryDelayTimer - dt);
+        if (this.matchSummaryDelayTimer <= 0) {
+          this.emitHudSnapshot();
+        }
       }
       return;
     }
@@ -3062,6 +3229,8 @@ export class GameEngine {
 
   private cancelActiveSuper(clearVfx = true, stopVoice = true): void {
     this.superCinematicTimer = 0;
+    this.superFreezeTimer = 0;
+    this.superPendingVfx = null;
     this.superDarkenAmount = 0;
     this.arena?.setSuperDarkening(0);
     if (clearVfx) {
@@ -3104,9 +3273,9 @@ export class GameEngine {
     this.winnerTauntEmoji = '';
 
     winnerActor.roundsWon += 1;
-    winnerActor.action = 'idle';
+    winnerActor.action = 'victory';
     winnerActor.actionTimer = 0;
-    winnerActor.actionDuration = 0;
+    winnerActor.actionDuration = 1.6;
     winnerActor.isHovering = false;
     this.lastRoundWinnerIndex = roundWinner;
     this.crowdExcitement = 1.0;
@@ -3130,6 +3299,13 @@ export class GameEngine {
       this.matchPhase = 'match_end';
       this.winnerIndex = roundWinner;
       this.winReason = reason;
+      this.koOutcomeLabel =
+        this.matchMode === 'training'
+          ? ''
+          : roundWinner === this.localPlayerIndex
+            ? 'YOU WIN!'
+            : 'YOU LOSE!';
+      this.matchSummaryDelayTimer = 1.05;
       this.bannerText = `${winnerActor.config.name.toUpperCase()} WINS!`;
       this.liveTicker = `VICTORY: ${winnerActor.config.name} wins (${a1.roundsWon}-${a2.roundsWon})!`;
       this.trollComment = `@RoastMaster: ${winnerActor.config.name} ne match jeet kar stadium hila diya! GG!`;
@@ -3476,7 +3652,8 @@ export class GameEngine {
       comboDamage: Math.round(actor.comboDamage),
       roundsWon: actor.roundsWon,
       action: actor.action,
-      isBlocking: actor.isBlocking,
+      isBlocking: actor.isBlocking || actor.isBackBlocking,
+      isInvulnerable: actor.invulnTimer > 0,
       isBoss: actor.isBoss,
     };
   }
@@ -3509,6 +3686,12 @@ export class GameEngine {
 
   private emitHudSnapshot(): void {
     this.updateBubblePositions();
+    for (const fc of this.floatingCallouts) {
+      _projVec.set(fc.worldX, fc.worldY + (fc.life / Math.max(0.01, fc.maxLife)) * 0.45, 0);
+      _projVec.project(this.camera);
+      fc.xPct = THREE.MathUtils.clamp((_projVec.x * 0.5 + 0.5) * 100, 14, 86);
+      fc.yPct = THREE.MathUtils.clamp((-_projVec.y * 0.5 + 0.5) * 100, 16, 62);
+    }
     this.callbacks.onHudUpdate({
       phase: this.matchPhase,
       round: this.round,
@@ -3525,6 +3708,20 @@ export class GameEngine {
         { ...this.fighterBubbles[1] },
       ],
       hitCallout: this.hitCallout ? { ...this.hitCallout } : null,
+      floatingCallouts: this.floatingCallouts.map((fc) => ({
+        id: fc.id,
+        text: fc.text,
+        color: fc.color,
+        kind: fc.kind,
+        xPct: fc.xPct,
+        yPct: fc.yPct,
+      })),
+      superFreezeActive: this.superFreezeTimer > 0,
+      superBannerTitle: this.superBannerTitle || undefined,
+      superBannerAccent: this.superBannerAccent || undefined,
+      superCasterIndex: this.superCasterIndex,
+      koOutcomeLabel: this.koOutcomeLabel || undefined,
+      showMatchSummary: this.matchPhase === 'match_end' && this.matchSummaryDelayTimer <= 0,
       missionSupersLanded: this.missionSupersLanded,
       isFinalBlow: this.finalBlowActive,
       koReplayActive: this.koReplayActive,
@@ -3660,44 +3857,113 @@ export class GameEngine {
           );
         }
       } else if (!isMatchPaused) {
-        if (this.superCinematicTimer > 0) {
-          const activeCaster = this.actors[this.superCasterIndex];
-          if (!activeCaster?.body || activeCaster.action !== 'super' || activeCaster.health <= 0) {
-            this.cancelActiveSuper(true, Boolean(activeCaster && activeCaster.health <= 0));
-          } else {
-            this.superCinematicTimer = Math.max(0, this.superCinematicTimer - dt);
-            if (this.superCinematicTimer <= 0) {
-              const casterX = activeCaster.body.position.x;
-              // Never clip the tail end of a creator's recorded voice line when the visual super timer ends
-              this.cancelActiveSuper(true, false);
-              this.physics.spawnLandingDust(new THREE.Vector3(casterX, 0, 0), 10);
-            }
-          }
-        }
-        for (let bi = 0; bi < 2; bi++) {
-          if (this.bubbleTimers[bi] > 0) {
-            this.bubbleTimers[bi] -= dt;
-            if (this.bubbleTimers[bi] <= 0) {
-              this.bubbleTimers[bi] = 0;
-              this.fighterBubbles[bi].visible = false;
-              this.emitHudSnapshot();
-            }
+        for (let fi = this.floatingCallouts.length - 1; fi >= 0; fi--) {
+          this.floatingCallouts[fi].life += dt;
+          if (this.floatingCallouts[fi].life >= this.floatingCallouts[fi].maxLife) {
+            this.floatingCallouts.splice(fi, 1);
           }
         }
 
-        if (this.hitstopTimer > 0) {
-          this.hitstopTimer -= dt;
+        if (this.superFreezeTimer > 0) {
+          // 0.6s dramatic comic freeze-frame pause before unleashing the full-screen 3D super attack
+          this.superFreezeTimer = Math.max(0, this.superFreezeTimer - dt);
+          if (this.superFreezeTimer <= 0 && this.superPendingVfx) {
+            const caster = this.actors[this.superCasterIndex];
+            const dirSign = caster ? (Math.sin(caster.facingYaw) >= 0 ? 1 : -1) : 1;
+            if (caster?.body) {
+              caster.body.velocity.y = 8.8;
+              caster.body.velocity.x =
+                dirSign * (caster.config.id === 'sourav_joshi' ? 2.4 : 0.85);
+            }
+            this.superVfx.trigger(
+              this.superPendingVfx.fighterId,
+              this.superPendingVfx.casterPos,
+              this.superPendingVfx.targetPos,
+              this.superPendingVfx.durationSec
+            );
+            this.superPendingVfx = null;
+            this.emitHudSnapshot();
+          }
         } else {
-          for (const act of this.actors) {
-            if (act?.body) act.prevVy = act.body.velocity.y;
+          if (this.superCinematicTimer > 0) {
+            const activeCaster = this.actors[this.superCasterIndex];
+            if (!activeCaster?.body || activeCaster.action !== 'super' || activeCaster.health <= 0) {
+              this.cancelActiveSuper(true, Boolean(activeCaster && activeCaster.health <= 0));
+            } else {
+              this.superCinematicTimer = Math.max(0, this.superCinematicTimer - dt);
+              if (this.superCinematicTimer <= 0) {
+                const casterX = activeCaster.body.position.x;
+                this.cancelActiveSuper(true, false);
+                this.physics.spawnLandingDust(new THREE.Vector3(casterX, 0, 0), 10);
+              }
+            }
           }
-          this.physics.step(simDt);
-          this.updateActors(simDt);
-          this.updateMatchFlow(dt);
+          for (let bi = 0; bi < 2; bi++) {
+            if (this.bubbleTimers[bi] > 0) {
+              this.bubbleTimers[bi] -= dt;
+              if (this.bubbleTimers[bi] <= 0) {
+                this.bubbleTimers[bi] = 0;
+                this.fighterBubbles[bi].visible = false;
+                this.emitHudSnapshot();
+              }
+            }
+          }
+
+          if (this.hitstopTimer > 0) {
+            this.hitstopTimer -= dt;
+          } else {
+            for (const act of this.actors) {
+              if (act?.body) act.prevVy = act.body.velocity.y;
+            }
+            this.physics.step(simDt);
+            this.updateActors(simDt);
+            this.updateMatchFlow(dt);
+          }
+
+          this.superVfx.update(simDt);
+          this.victoryParticles.update(dt);
         }
 
-        this.superVfx.update(simDt);
-        this.victoryParticles.update(dt);
+        if (this.matchMode !== 'online_2p' && this.matchPhase === 'fighting') {
+          const p1Body = this.actors[0]?.body;
+          const p2Body = this.actors[1]?.body;
+          if (this.crowdExcitement >= 0.88 && p1Body && p2Body) {
+            const needHeal =
+              (this.actors[0]?.health ?? 100) / Math.max(1, this.actors[0]?.maxHealth ?? 100) < 0.5 ||
+              (this.actors[1]?.health ?? 100) / Math.max(1, this.actors[1]?.maxHealth ?? 100) < 0.5;
+            const spawned = this.powerUps.trySpawnFromCrowd(p1Body.position.x, p2Body.position.x, needHeal);
+            if (spawned) {
+              soundEngine.playCrowdCheer(0.55);
+              if (spawned === 'chai') {
+                this.pushCallout('CROWD THREW CHAI!', '#34d399');
+              } else {
+                this.pushCallout('SHAKTI ORB DROP!', '#facc15');
+              }
+            }
+          }
+          const p1Pos = p1Body ? new THREE.Vector3(p1Body.position.x, p1Body.position.y, 0) : null;
+          const p2Pos = p2Body ? new THREE.Vector3(p2Body.position.x, p2Body.position.y, 0) : null;
+          const pickups = this.powerUps.update(simDt, p1Pos, p2Pos);
+          for (const ev of pickups) {
+            const picker = this.actors[ev.pickerIndex];
+            if (!picker || picker.health <= 0) continue;
+            if (ev.type === 'chai') {
+              const healAmt = 18;
+              picker.health = Math.min(picker.maxHealth, picker.health + healAmt);
+              this.physics.spawnCustomHitEffect(ev.pos, ['#34d399', '#a7f3d0', '#fef08a'], 18, '#34d399', 1.15);
+              soundEngine.playUiSelect();
+              this.pushCallout(`${picker.config.name}: CHAI +${healAmt} HP!`, '#34d399');
+            } else {
+              const shaktiGain = 28;
+              picker.superMeter = Math.min(100, picker.superMeter + shaktiGain);
+              this.physics.spawnCustomHitEffect(ev.pos, ['#facc15', '#fef08a', '#f59e0b'], 22, '#facc15', 1.25);
+              soundEngine.playSuperActivate();
+              this.pushCallout(`${picker.config.name}: SHAKTI +${shaktiGain}!`, '#facc15');
+            }
+            this.calloutTimer = 1.6;
+            this.emitHudSnapshot();
+          }
+        }
 
         if (this.matchMode === 'online_2p' && this.currentScreen === 'match') {
           this.onlineInputAccum += dt;
@@ -3781,6 +4047,7 @@ export class GameEngine {
     soundEngine.stopFightMusic();
     this.superVfx.dispose();
     this.victoryParticles.dispose();
+    this.powerUps.dispose();
     this.physics.dispose();
     this.arena?.dispose();
     this.shadowTex.dispose();

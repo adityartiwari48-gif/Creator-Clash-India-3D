@@ -43,21 +43,15 @@ function HudFighterPortrait({
 }) {
   const cfg = getFighterById(fighterId);
   const faceUrl = useFighterPortraitUrl(cfg);
-  const rawPhotoUrl = cfg.hudPortrait?.imageUrl ?? cfg.realFaceCrop?.imageUrl;
   return (
     <div
-      className={`flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border-2 shadow-lg ring-1 ring-black/60 ${borderClass}`}
+      className={`flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 shadow-lg ring-1 ring-black/60 ${borderClass}`}
       style={{ backgroundColor: cfg.primaryColor }}
     >
       <img
         src={faceUrl}
         alt={fighterName}
         referrerPolicy="no-referrer"
-        onError={(e) => {
-          if (rawPhotoUrl && e.currentTarget.src !== new URL(rawPhotoUrl, window.location.href).href) {
-            e.currentTarget.src = rawPhotoUrl;
-          }
-        }}
         className="h-full w-full object-cover object-top"
       />
     </div>
@@ -215,6 +209,16 @@ export function MatchHUD({
                     YOU
                   </span>
                 )}
+                {hud.p1.isBlocking && (
+                  <span className="rounded border border-cyan-300/70 bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-cyan-200 shrink-0">
+                    GUARD
+                  </span>
+                )}
+                {hud.p1.isInvulnerable && (
+                  <span className="rounded border border-emerald-300/70 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-emerald-200 shrink-0">
+                    WAKEUP
+                  </span>
+                )}
                 <span className="flex items-center gap-0.5" aria-label="P1 Rounds Won">
                   {[0, 1].map((idx) => (
                     <Star
@@ -257,7 +261,7 @@ export function MatchHUD({
                 </div>
                 <span
                   className={`font-mono-tabular text-[10px] font-bold ${
-                    hud.p1.superMeter >= 100 ? 'text-amber-300 font-black animate-pulse' : 'text-slate-200'
+                    hud.p1.superMeter >= 100 ? 'text-amber-300 font-black' : 'text-slate-200'
                   }`}
                 >
                   {hud.p1.superMeter >= 100 ? 'READY!' : `${hud.p1.superMeter}%`}
@@ -344,6 +348,16 @@ export function MatchHUD({
                 {matchMode === 'online_2p' && localPlayerIndex === 1 && (
                   <span className="rounded bg-sky-400 px-1.5 py-0.5 text-[9px] font-black uppercase text-slate-950 shrink-0">
                     YOU
+                  </span>
+                )}
+                {hud.p2.isInvulnerable && (
+                  <span className="rounded border border-emerald-300/70 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-emerald-200 shrink-0">
+                    WAKEUP
+                  </span>
+                )}
+                {hud.p2.isBlocking && (
+                  <span className="rounded border border-cyan-300/70 bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-cyan-200 shrink-0">
+                    GUARD
                   </span>
                 )}
                 <span className="font-display text-sm md:text-base font-extrabold uppercase tracking-wide text-white drop-shadow truncate">
@@ -589,7 +603,83 @@ export function MatchHUD({
             </div>
           );
         })}
+
+        {/* Floating Arcade Move & Patki Comic Callouts (open floating text, no box) */}
+        {hud.floatingCallouts?.map((fc) => {
+          const isBig = fc.kind === 'patki' || fc.kind === 'super';
+          return (
+            <div
+              key={fc.id}
+              className="pointer-events-none absolute"
+              style={{
+                left: `clamp(84px, ${fc.xPct}%, calc(100vw - 84px))`,
+                top: `clamp(108px, ${fc.yPct}%, 72vh)`,
+                transform: 'translate(-50%, -50%)',
+              }}
+            >
+              <div
+                className={`animate-floating-callout font-display whitespace-nowrap italic font-black uppercase tracking-wider ${
+                  isBig
+                    ? 'comic-text-stroke-lg text-2xl sm:text-3xl md:text-4xl'
+                    : 'comic-text-stroke text-base sm:text-lg md:text-xl'
+                }`}
+                style={{ color: fc.color }}
+              >
+                {fc.text}
+              </div>
+            </div>
+          );
+        })}
       </div>
+
+      {/* Live Side-of-Screen Classic Arcade Combo Counters (clean outlined text, no box) */}
+      {hud.phase === 'fighting' && hud.p1.combo >= 2 && (
+        <div
+          key={`p1-combo-${hud.p1.combo}`}
+          className="pointer-events-none fixed left-3 md:left-6 top-[32%] md:top-[30%] z-25 -translate-y-1/2"
+        >
+          <div className="animate-combo-pop -skew-x-12">
+            <div className="font-display comic-text-stroke-lg text-3xl sm:text-4xl md:text-5xl font-black italic leading-none text-amber-300">
+              {hud.p1.combo} HITS!
+            </div>
+            <div className="mt-0.5 font-mono-tabular comic-text-stroke text-xs sm:text-sm font-black uppercase tracking-wider text-white">
+              {hud.p1.comboDamage} DMG
+            </div>
+          </div>
+        </div>
+      )}
+      {hud.phase === 'fighting' && hud.p2.combo >= 2 && (
+        <div
+          key={`p2-combo-${hud.p2.combo}`}
+          className="pointer-events-none fixed right-3 md:right-6 top-[32%] md:top-[30%] z-25 -translate-y-1/2 text-right"
+        >
+          <div className="animate-combo-pop skew-x-12">
+            <div className="font-display comic-text-stroke-lg text-3xl sm:text-4xl md:text-5xl font-black italic leading-none text-rose-300">
+              {hud.p2.combo} HITS!
+            </div>
+            <div className="mt-0.5 font-mono-tabular comic-text-stroke text-xs sm:text-sm font-black uppercase tracking-wider text-white">
+              {hud.p2.comboDamage} DMG
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cinematic 0.6s SHAKTI Freeze-Frame Comic Title (open floating text, no box) */}
+      {hud.superFreezeActive && (
+        <div className="pointer-events-none fixed inset-x-0 top-[92px] md:top-[108px] z-30 flex justify-center px-3">
+          <div className="animate-super-comic text-center max-w-[92vw]">
+            <div className="comic-text-stroke text-[11px] sm:text-xs font-black uppercase tracking-[0.32em] text-amber-300">
+              SHAKTI SUPER
+            </div>
+            <div
+              className="font-display comic-text-stroke-lg text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-wide leading-tight"
+              style={{ color: hud.superBannerAccent || '#fbbf24' }}
+            >
+              {hud.superBannerTitle || 'SHAKTI SUPER!'}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Combo Challenge Training Overlay: Full side-docked card on tall desktop screens only (mobile strip is anchored directly under top HUD above) */}
       {matchMode === 'training' && hud.training && (() => {
@@ -740,14 +830,38 @@ export function MatchHUD({
         </div>
       )}
 
-      {/* Center Intro Countdown */}
+      {/* Center Intro Countdown (open floating text, no box) */}
       {hud.phase === 'intro' && (
-        <div className="flex flex-col items-center justify-center">
-          <div className="font-display text-4xl md:text-6xl font-extrabold uppercase tracking-wide text-amber-400 drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] text-center">
+        <div className="pointer-events-none fixed inset-0 z-25 flex flex-col items-center justify-center px-4">
+          <div
+            key={hud.bannerText}
+            className="animate-arcade-banner font-display comic-text-stroke-lg text-4xl sm:text-6xl md:text-7xl font-black italic uppercase tracking-wider text-amber-300 text-center leading-none"
+          >
             {hud.bannerText}
           </div>
         </div>
       )}
+
+      {/* Dramatic Slow-Mo KO Outcome Banner ("YOU WIN!" / "YOU LOSE!") — open floating text, no box */}
+      {(hud.isFinalBlow || (hud.phase === 'match_end' && hud.showMatchSummary === false)) &&
+        hud.koOutcomeLabel && (
+          <div className="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-center px-4">
+            <div key={hud.koOutcomeLabel} className="animate-arcade-banner text-center">
+              <div className="comic-text-stroke text-sm sm:text-base font-black uppercase tracking-[0.38em] text-white">
+                {hud.winReason === 'TIME' ? 'TIME OVER' : 'K.O.!'}
+              </div>
+              <div
+                className={`font-display comic-text-stroke-lg text-5xl sm:text-6xl md:text-7xl font-black italic uppercase tracking-wider leading-none mt-1 ${
+                  hud.koOutcomeLabel === 'YOU WIN!'
+                    ? 'text-amber-300'
+                    : 'text-rose-400'
+                }`}
+              >
+                {hud.koOutcomeLabel}
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* Top-Docked Round End Banner */}
       {hud.phase === 'round_end' && (
@@ -778,9 +892,9 @@ export function MatchHUD({
 
       {/* Bottom-Docked Match End Card — Leaves Center 3D Winner & Emote/Taunt Completely Unobstructed */}
       <div className="flex flex-col items-center justify-center">
-        {hud.phase === 'match_end' && !isKoReplay && (
+        {hud.phase === 'match_end' && !isKoReplay && hud.showMatchSummary !== false && (
           <div className="pointer-events-auto fixed inset-x-0 bottom-3 md:bottom-5 z-30 flex justify-center px-3">
-            <div className="w-full max-w-2xl rounded-2xl border-2 border-amber-400/90 bg-[#0b0d13]/88 backdrop-blur-md px-5 py-3.5 text-center shadow-[0_12px_40px_rgba(0,0,0,0.85)]">
+            <div className="w-full max-w-2xl rounded-2xl border-2 border-amber-400/90 bg-[#0b0d13]/94 px-5 py-3.5 text-center shadow-[0_12px_40px_rgba(0,0,0,0.85)]">
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <span className="rounded bg-amber-400 px-2 py-0.5 text-[10px] font-black uppercase tracking-widest text-slate-950">
                   {hud.winReason === 'TIME' ? 'TIME OVER' : 'K.O.!'}

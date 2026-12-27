@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import { FighterConfig, FighterId } from '../types/game';
-import { EMBEDDED_FIGHTER_PORTRAITS } from '../data/fighterPortraits';
+import {
+  getCached3DPortrait,
+  request3DPortrait,
+  subscribe3DPortrait,
+} from '../engine/portrait3DRenderer';
 import { getSculptProfile } from '../engine/fighterSculpt';
 
 const avatarCache = new Map<FighterId, string>();
-const realAvatarCache = new Map<string, string>();
 
 function shadeHex(hex: string, factor: number): string {
   const clean = hex.replace('#', '');
@@ -751,170 +754,57 @@ export function getFighterAvatarUrl(fighter: FighterConfig): string {
   return url;
 }
 
-const portraitInflight = new Map<string, Promise<string>>();
-
-function getPortraitCrop(fighter: FighterConfig) {
-  return fighter.hudPortrait ?? fighter.realFaceCrop ?? null;
-}
-
-function getPortraitCacheKey(fighter: FighterConfig): string {
-  const crop = getPortraitCrop(fighter);
-  if (!crop) return '';
-  return `${fighter.id}:${crop.imageUrl}:${crop.portraitSx ?? crop.sx}:${crop.portraitSy ?? crop.sy}:${crop.portraitSize ?? crop.size}`;
-}
-
 export function loadCroppedFighterPortrait(fighter: FighterConfig): Promise<string> {
-  const embedded = EMBEDDED_FIGHTER_PORTRAITS[fighter.id];
-  if (embedded) return Promise.resolve(embedded);
-
-  const crop = getPortraitCrop(fighter);
-  const cacheKey = getPortraitCacheKey(fighter);
-  if (!crop || !cacheKey) {
-    return Promise.resolve(getFighterAvatarUrl(fighter));
-  }
-  const cached = realAvatarCache.get(cacheKey);
+  const cached = getCached3DPortrait(fighter.id);
   if (cached) return Promise.resolve(cached);
-
-  const existing = portraitInflight.get(cacheKey);
-  if (existing) return existing;
-
-  const promise = new Promise<string>((resolve) => {
-    const attemptLoad = (attempt: number) => {
-      const img = new Image();
-      if (crop.imageUrl.startsWith('http')) {
-        img.crossOrigin = 'anonymous';
-      }
-      img.onload = () => {
-        try {
-          const imgW = img.naturalWidth || img.width;
-          const imgH = img.naturalHeight || img.height;
-          if (imgW <= 0 || imgH <= 0) {
-            resolve(crop.imageUrl);
-            return;
-          }
-          const size = 256;
-          const canvas = document.createElement('canvas');
-          canvas.width = size;
-          canvas.height = size;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(crop.imageUrl);
-            return;
-          }
-
-          const sxFrac = crop.portraitSx ?? crop.sx;
-          const syFrac = crop.portraitSy ?? crop.sy;
-          const szFrac = crop.portraitSize ?? crop.size;
-
-          const px = Math.max(0, Math.min(imgW - 8, sxFrac * imgW));
-          const py = Math.max(0, Math.min(imgH - 8, syFrac * imgH));
-          const desiredSide = Math.max(8, szFrac * imgW);
-          const squareSide = Math.max(8, Math.min(imgW - px, imgH - py, desiredSide));
-
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          try {
-            ctx.filter = 'contrast(1.06) saturate(1.08) brightness(1.04)';
-          } catch {
-            // ignore unsupported filter
-          }
-          ctx.drawImage(img, px, py, squareSide, squareSide, 0, 0, size, size);
-          try {
-            ctx.filter = 'none';
-          } catch {
-            // ignore unsupported filter
-          }
-
-          const vig = ctx.createLinearGradient(0, 178, 0, size);
-          vig.addColorStop(0, 'rgba(9,13,22,0)');
-          vig.addColorStop(1, 'rgba(9,13,22,0.42)');
-          ctx.fillStyle = vig;
-          ctx.fillRect(0, 178, size, 78);
-
-          const dataUrl = canvas.toDataURL('image/png');
-          realAvatarCache.set(cacheKey, dataUrl);
-          resolve(dataUrl);
-        } catch {
-          resolve(crop.imageUrl);
-        } finally {
-          portraitInflight.delete(cacheKey);
-        }
-      };
-      img.onerror = () => {
-        if (attempt < 2) {
-          window.setTimeout(() => attemptLoad(attempt + 1), 600 * (attempt + 1));
-          return;
-        }
-        portraitInflight.delete(cacheKey);
-        resolve(crop.imageUrl);
-      };
-      img.src = attempt === 0 ? crop.imageUrl : `${crop.imageUrl}${crop.imageUrl.includes('?') ? '&' : '?'}r=${attempt}`;
-    };
-    attemptLoad(0);
-  });
-
-  portraitInflight.set(cacheKey, promise);
-  return promise;
+  request3DPortrait(fighter);
+  return Promise.resolve(getFighterAvatarUrl(fighter));
 }
 
 let portraitPreloadStarted = false;
 
-export function preloadAllFighterPortraits(fighters: FighterConfig[]): void {
-  if (portraitPreloadStarted) return;
+export function preloadAllFighterPortraits(
+  fighters: FighterConfig[],
+  priorityIds: FighterId[] = []
+): void {
+  if (portraitPreloadStarted) {
+    for (const id of priorityIds) {
+      const f = fighters.find((item) => item.id === id);
+      if (f) request3DPortrait(f, true);
+    }
+    return;
+  }
   portraitPreloadStarted = true;
-  const remaining = fighters.filter((f) => !EMBEDDED_FIGHTER_PORTRAITS[f.id]);
-  if (remaining.length === 0) return;
-  const loadNext = () => {
-    const batch = remaining.splice(0, 2);
-    if (batch.length === 0) return;
-    void Promise.all(batch.map((f) => loadCroppedFighterPortrait(f))).finally(() => {
-      if (remaining.length > 0) {
-        window.setTimeout(loadNext, 120);
-      }
-    });
-  };
-  loadNext();
+  const prioSet = new Set<FighterId>(priorityIds);
+  for (const id of priorityIds) {
+    const f = fighters.find((item) => item.id === id);
+    if (f) request3DPortrait(f, true);
+  }
+  for (const fighter of fighters) {
+    if (!prioSet.has(fighter.id)) {
+      request3DPortrait(fighter, false);
+    }
+  }
 }
 
 export function useFighterPortraitUrl(fighter: FighterConfig): string {
-  const embedded = EMBEDDED_FIGHTER_PORTRAITS[fighter.id];
-  const crop = getPortraitCrop(fighter);
-  const cacheKey = getPortraitCacheKey(fighter);
-  const [url, setUrl] = useState<string>(() => {
-    if (embedded) return embedded;
-    if (cacheKey) {
-      const cached = realAvatarCache.get(cacheKey);
-      if (cached) return cached;
-      if (crop?.imageUrl) return crop.imageUrl;
-    }
-    return getFighterAvatarUrl(fighter);
-  });
+  const [url, setUrl] = useState<string>(
+    () => getCached3DPortrait(fighter.id) ?? getFighterAvatarUrl(fighter)
+  );
 
   useEffect(() => {
-    if (embedded) {
-      setUrl(embedded);
-      return;
-    }
-    if (!crop || !cacheKey) {
-      setUrl(getFighterAvatarUrl(fighter));
-      return;
-    }
-    const cached = realAvatarCache.get(cacheKey);
+    const cached = getCached3DPortrait(fighter.id);
     if (cached) {
       setUrl(cached);
       return;
     }
-    setUrl(crop.imageUrl);
-    let cancelled = false;
-    void loadCroppedFighterPortrait(fighter).then((resolved) => {
-      if (!cancelled && resolved) {
-        setUrl(resolved);
-      }
+    setUrl(getFighterAvatarUrl(fighter));
+    const unsubscribe = subscribe3DPortrait(fighter.id, (renderedUrl) => {
+      setUrl(renderedUrl);
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [fighter, embedded, crop, cacheKey]);
+    request3DPortrait(fighter, true);
+    return unsubscribe;
+  }, [fighter]);
 
-  return embedded ?? url;
+  return url;
 }

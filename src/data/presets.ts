@@ -16,7 +16,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     outfitSummary: 'Messy black 3D hair, black-framed glasses, bright yellow hoodie & vlogging camera',
     superName: 'Vlogging Drone Swarm',
     introLine: 'Aaj ka vlog bahut crazy hone wala hai!',
-    tauntLine: 'Piyush, camera angle sahi rakh!',
+    tauntLine: 'Bro, camera angle sahi rakh!',
     superLine: 'Dekho guys, kya mast view aa raha hai!',
     superAudioUrl: '/assets/aistudio/Sourav-joshi-2026-12-17-18-33-dekho-guys-kya-mast-view-aa-rha-hai_10fafd1c.mp3',
     koLine: 'Milte hain kal ke vlog mein, bye!',

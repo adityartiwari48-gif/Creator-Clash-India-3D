@@ -267,6 +267,7 @@ export interface FighterHudState {
   roundsWon: number;
   action: ActionState;
   isBlocking: boolean;
+  isInvulnerable?: boolean;
   isBoss: boolean;
 }
 
@@ -289,6 +290,15 @@ export interface HitCalloutState {
   id: number;
 }
 
+export interface FloatingMoveCallout {
+  id: number;
+  text: string;
+  color: string;
+  kind: 'move' | 'patki' | 'block' | 'counter' | 'super';
+  xPct: number;
+  yPct: number;
+}
+
 export interface MatchHudSnapshot {
   phase: 'intro' | 'fighting' | 'round_end' | 'match_end';
   round: number;
@@ -302,6 +312,13 @@ export interface MatchHudSnapshot {
   p2: FighterHudState;
   fighterBubbles: [FighterSpeechBubble, FighterSpeechBubble];
   hitCallout: HitCalloutState | null;
+  floatingCallouts?: FloatingMoveCallout[];
+  superFreezeActive?: boolean;
+  superBannerTitle?: string;
+  superBannerAccent?: string;
+  superCasterIndex?: 0 | 1;
+  koOutcomeLabel?: string;
+  showMatchSummary?: boolean;
   missionSupersLanded: number;
   isFinalBlow: boolean;
   koReplayActive?: boolean;

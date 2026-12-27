@@ -22,6 +22,7 @@ import {
 
 import {
   AvaturnRigInstance,
+  FightingStyle,
   FLEETU_AVATURN_GLB_URL,
   JOSHU_AVATURN_GLB_URL,
   SCOUT_AVATURN_GLB_URL,
@@ -37,6 +38,7 @@ import {
   SAMAYU_AVATURN_GLB_URL,
   FUKRU_AVATURN_GLB_URL,
   buildAvaturnRigInstance,
+  getFighterFightingStyle,
   preloadAvaturnGlb,
 } from './avaturnRig';
 
@@ -61,6 +63,7 @@ export interface FighterRig {
   superAuraGroup: THREE.Group;
   capeMesh?: THREE.Mesh;
   avaturn?: AvaturnRigInstance;
+  fightingStyle: FightingStyle;
   loadingRingGroup?: THREE.Group;
   shadowsEnabled?: boolean;
   hitFlashMaterials: THREE.MeshStandardMaterial[];
@@ -886,16 +889,16 @@ export function createFighterRig(
   const rightLeg = makeLeg(1);
 
   const contactShadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.5, 1.5),
+    new THREE.PlaneGeometry(1.66, 1.32),
     new THREE.MeshBasicMaterial({
       map: shadowTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.56,
+      opacity: 0.68,
     })
   );
   contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.y = 0.025;
+  contactShadow.position.y = 0.022;
   root.add(contactShadow);
 
   // Anti-Gravity Foot Thrusters & Hover Rings (visible during flight/hover/Super)
@@ -1028,6 +1031,7 @@ export function createFighterRig(
     flightThrusterGroup,
     superAuraGroup,
     capeMesh,
+    fightingStyle: getFighterFightingStyle(config.id),
     hitFlashMaterials,
     dispose,
   };
@@ -1109,7 +1113,11 @@ export function createFighterRig(
           return;
         }
         try {
-          const avaturn = buildAvaturnRigInstance(gltf, diamondSkin ? gemTint : undefined);
+          const avaturn = buildAvaturnRigInstance(
+            gltf,
+            diamondSkin ? gemTint : undefined,
+            rig.fightingStyle
+          );
           bodyPivot.add(avaturn.wrapper);
           proceduralGroup.visible = false;
           loadingRingGroup.visible = false;
@@ -1215,51 +1223,87 @@ export function animateFighterRig(
   let rHipX = 0.16;
   let rKneeX = 0.24;
 
+  const snapCurve = (p: number): number => {
+    const t = THREE.MathUtils.clamp(p, 0, 1);
+    if (t < 0.14) return (t / 0.14) * -0.18;
+    if (t < 0.28) {
+      const k = (t - 0.14) / 0.14;
+      return THREE.MathUtils.lerp(-0.18, 1.0, 1 - Math.pow(1 - k, 3));
+    }
+    if (t < 0.56) return 1.0 - (t - 0.28) * 0.14;
+    const r = (t - 0.56) / 0.44;
+    return 0.96 * (1 - r * r * (3 - 2 * r));
+  };
+  const chamberCurve = (p: number): { chamber: number; extend: number } => {
+    const t = THREE.MathUtils.clamp(p, 0, 1);
+    if (t < 0.18) {
+      const k = t / 0.18;
+      return { chamber: k * k, extend: 0 };
+    }
+    if (t < 0.33) {
+      const k = (t - 0.18) / 0.15;
+      return { chamber: 1, extend: 1 - Math.pow(1 - k, 3) };
+    }
+    if (t < 0.62) return { chamber: 1, extend: 1 };
+    if (t < 0.8) {
+      const k = (t - 0.62) / 0.18;
+      return { chamber: 1 - k * 0.28, extend: 1 - k };
+    }
+    const k = (t - 0.8) / 0.2;
+    return { chamber: 0.72 * (1 - k), extend: 0 };
+  };
+  const pSnap = snapCurve(progress);
+  const pPos = Math.max(0, pSnap);
+
   if (action === 'idle') {
-    // Active boxer/arcade fighting-stance bounce: bent knees, raised guard fists, breathing torso
-    const b = Math.sin(elapsed * 4.8);
-    const guardBob = Math.cos(elapsed * 4.8);
-    bodyY = -0.05 + b * 0.04;
-    torsoX = 0.12 + b * 0.035;
-    torsoY = -0.2 + Math.sin(elapsed * 2.4) * 0.07;
-    lShX = -1.02 + guardBob * 0.1;
-    rShX = -1.18 - guardBob * 0.1;
-    lShZ = -0.24;
-    rShZ = 0.24;
-    lElX = -1.48 + b * 0.08;
-    rElX = -1.56 - b * 0.08;
-    lHipX = -0.28 + b * 0.06;
-    lKneeX = 0.46 - b * 0.06;
-    rHipX = 0.22 - b * 0.05;
-    rKneeX = 0.34 + b * 0.06;
+    const fs = rig.fightingStyle;
+    const freq = fs === 'taekwondo' ? 5.8 : fs === 'boxer' ? 5.2 : fs === 'tiger_kungfu' ? 3.6 : 4.4;
+    const b = Math.sin(elapsed * freq);
+    const guardBob = Math.cos(elapsed * freq);
+    bodyY =
+      (fs === 'tiger_kungfu' ? -0.22 : fs === 'boxer' ? -0.15 : fs === 'brawler' ? -0.12 : -0.02) +
+      b * 0.032;
+    torsoX = (fs === 'boxer' ? 0.22 : fs === 'tiger_kungfu' ? 0.16 : 0.08) + b * 0.03;
+    torsoY = (fs === 'tiger_kungfu' ? -0.3 : fs === 'muay_thai' ? -0.1 : -0.22) + Math.sin(elapsed * 2.2) * 0.07;
+    lShX = (fs === 'tiger_kungfu' || fs === 'muay_thai' ? -1.24 : -1.04) + guardBob * 0.08;
+    rShX = (fs === 'tiger_kungfu' ? -0.82 : -1.2) - guardBob * 0.08;
+    lShZ = fs === 'boxer' ? -0.34 : -0.22;
+    rShZ = fs === 'boxer' ? 0.34 : 0.22;
+    lElX = (fs === 'boxer' ? -1.86 : -1.56) + b * 0.06;
+    rElX = (fs === 'boxer' ? -1.86 : -1.6) - b * 0.06;
+    lHipX = (fs === 'tiger_kungfu' ? -0.68 : -0.28) + b * 0.04;
+    lKneeX = (fs === 'tiger_kungfu' ? 1.04 : 0.44) - b * 0.05;
+    rHipX = (fs === 'tiger_kungfu' ? 0.24 : 0.18) - b * 0.04;
+    rKneeX = 0.32 + b * 0.04;
   } else if (action === 'move') {
     // Wide-stance arcade boxer shuffle: upright guard, crisp springy steps
     const amp = Math.max(0.55, Math.min(1.0, speedRatio));
     const stride = elapsed * (9.2 + amp * 2.4);
     const s = Math.sin(stride);
     const c = Math.cos(stride);
-    bodyY = -0.11 + Math.abs(s) * 0.045 * amp;
-    torsoX = 0.09 * amp;
-    torsoY = -0.18 - s * 0.12 * amp;
-    lHipX = -s * 0.44 * amp - 0.2;
-    rHipX = s * 0.44 * amp - 0.12;
-    lKneeX = 0.28 + Math.max(0, c) * 0.42 * amp;
-    rKneeX = 0.28 + Math.max(0, -c) * 0.42 * amp;
-    lShX = -1.04 + c * 0.08 * amp;
-    rShX = -1.16 - c * 0.08 * amp;
-    lElX = -1.48;
-    rElX = -1.52;
+    bodyY = -0.12 + Math.abs(s) * 0.042 * amp;
+    torsoX = 0.1 * amp;
+    torsoY = -0.2 - s * 0.12 * amp;
+    lHipX = -s * 0.42 * amp - 0.22;
+    rHipX = s * 0.42 * amp - 0.14;
+    lKneeX = 0.3 + Math.max(0, c) * 0.4 * amp;
+    rKneeX = 0.3 + Math.max(0, -c) * 0.4 * amp;
+    lShX = -1.06 + c * 0.08 * amp;
+    rShX = -1.18 - c * 0.08 * amp;
+    lElX = -1.56;
+    rElX = -1.6;
   } else if (action === 'crouch') {
-    bodyY = -0.34;
-    torsoX = 0.32;
-    lHipX = -0.82;
-    rHipX = -0.82;
-    lKneeX = 1.32;
-    rKneeX = 1.32;
-    lShX = -1.1;
-    rShX = -1.1;
-    lElX = -1.5;
-    rElX = -1.5;
+    bodyY = -0.4;
+    torsoX = 0.28;
+    torsoY = -0.18;
+    lHipX = -0.96;
+    rHipX = -0.64;
+    lKneeX = 1.56;
+    rKneeX = 1.18;
+    lShX = -1.14;
+    rShX = -1.04;
+    lElX = -1.58;
+    rElX = -1.48;
   } else if (action === 'jump') {
     if (isHovering) {
       bodyY = Math.sin(elapsed * 8) * 0.08;
@@ -1278,135 +1322,137 @@ export function animateFighterRig(
     } else {
       bodyY = 0.05;
       torsoX = 0.18;
-      lHipX = -0.62;
-      lKneeX = 0.98;
-      rHipX = -0.38;
-      rKneeX = 0.7;
+      lHipX = -0.64;
+      lKneeX = 1.02;
+      rHipX = -0.36;
+      rKneeX = 0.72;
       lShX = -1.25;
       rShX = -1.25;
       lElX = -0.9;
       rElX = -0.9;
     }
   } else if (action === 'dash') {
-    torsoX = 0.52;
-    bodyY = -0.1;
+    torsoX = 0.48;
+    bodyY = -0.12;
     lShX = 0.72;
     rShX = 0.72;
     lElX = -0.45;
     rElX = -0.45;
-    lHipX = -0.42;
-    rHipX = 0.55;
-    lKneeX = 0.65;
-    rKneeX = 0.35;
+    lHipX = -0.48;
+    rHipX = 0.56;
+    lKneeX = 0.68;
+    rKneeX = 0.3;
   } else if (action === 'punch1') {
-    // Crisp lead jab with strong shoulder snap, full elbow extension & torso twist
-    const p = Math.sin(progress * Math.PI);
-    bodyY = -0.04;
-    torsoY = -0.68 * p;
-    torsoX = 0.26 * p;
-    rShX = -1.72 * p - 0.35;
-    rElX = THREE.MathUtils.lerp(-1.4, -0.04, p);
-    lShX = -0.95;
-    lElX = -1.55;
-    lHipX = -0.36 * p - 0.12;
-    lKneeX = 0.58 * p + 0.24;
+    // Crisp lead jab with asymmetric snap timing & tight opposite-hand chin guard
+    bodyY = -0.06 - pPos * 0.03;
+    torsoY = -0.68 * pSnap;
+    torsoX = 0.24 * pPos;
+    rShX = THREE.MathUtils.lerp(-0.98, -1.78, pPos);
+    rElX = THREE.MathUtils.lerp(-1.55, -0.04, pPos);
+    lShX = -1.04;
+    lElX = -1.72;
+    lHipX = -0.38 * pPos - 0.16;
+    lKneeX = 0.58 * pPos + 0.28;
+    rHipX = 0.24 * pPos + 0.1;
   } else if (action === 'punch2') {
-    // Power cross punch with deep torso counter-rotation
-    const p = Math.sin(progress * Math.PI);
-    bodyY = -0.04;
-    torsoY = 0.74 * p;
-    torsoX = 0.3 * p;
-    lShX = -1.78 * p - 0.35;
-    lElX = THREE.MathUtils.lerp(-1.4, -0.04, p);
-    rShX = -0.9;
-    rElX = -1.55;
-    rHipX = -0.38 * p - 0.12;
-    rKneeX = 0.62 * p + 0.24;
+    // Power rear cross with deep counter-rotation snap
+    bodyY = -0.07 - pPos * 0.04;
+    torsoY = 0.76 * pSnap;
+    torsoX = 0.28 * pPos;
+    lShX = THREE.MathUtils.lerp(-0.98, -1.84, pPos);
+    lElX = THREE.MathUtils.lerp(-1.55, -0.04, pPos);
+    rShX = -1.04;
+    rElX = -1.74;
+    rHipX = -0.42 * pPos - 0.16;
+    rKneeX = 0.62 * pPos + 0.28;
+    lHipX = 0.22 * pPos + 0.08;
   } else if (action === 'punch3') {
     if (isCrouching) {
-      // Deep crouch windup exploding straight upward into a rising uppercut
-      const rise = THREE.MathUtils.clamp((progress - 0.22) / 0.45, 0, 1);
-      const launch = Math.sin(rise * Math.PI);
-      bodyY = THREE.MathUtils.lerp(-0.46, 0.14, rise);
-      torsoY = -0.52 * Math.sin(progress * Math.PI);
-      torsoX = THREE.MathUtils.lerp(0.36, -0.18, rise);
-      rShX = THREE.MathUtils.lerp(-0.7, -2.95, launch);
-      rElX = THREE.MathUtils.lerp(-1.55, -0.18, launch);
-      lShX = -0.9;
-      lElX = -1.55;
-      lHipX = THREE.MathUtils.lerp(-0.92, -0.26, rise);
-      rHipX = THREE.MathUtils.lerp(-0.88, -0.16, rise);
-      lKneeX = THREE.MathUtils.lerp(1.42, 0.44, rise);
-      rKneeX = THREE.MathUtils.lerp(1.38, 0.32, rise);
+      // Deep crouch knee-drop windup exploding straight upward into a rising uppercut
+      const dip = THREE.MathUtils.clamp(progress / 0.2, 0, 1);
+      const riseRaw = THREE.MathUtils.clamp((progress - 0.18) / 0.26, 0, 1);
+      const rise = 1 - Math.pow(1 - riseRaw, 3);
+      const recover = THREE.MathUtils.clamp((progress - 0.68) / 0.32, 0, 1);
+      const ext = rise * (1 - recover * recover);
+      bodyY = THREE.MathUtils.lerp(-0.46 - dip * 0.08, 0.16, rise) * (1 - recover * 0.6);
+      torsoY = -0.58 * ext;
+      torsoX = THREE.MathUtils.lerp(0.36, -0.22, rise) * (1 - recover * 0.6);
+      rShX = THREE.MathUtils.lerp(-0.68, -2.98, ext);
+      rElX = THREE.MathUtils.lerp(-1.62, -0.18, ext);
+      lShX = -1.02;
+      lElX = -1.68;
+      lHipX = THREE.MathUtils.lerp(-0.98, -0.22, rise);
+      rHipX = THREE.MathUtils.lerp(-0.92, -0.12, rise);
+      lKneeX = THREE.MathUtils.lerp(1.52, 0.34, rise);
+      rKneeX = THREE.MathUtils.lerp(1.42, 0.22, rise);
     } else {
-      // Explosive rising uppercut / haymaker lunge
-      const p = Math.sin(progress * Math.PI);
-      bodyY = 0.28 * p;
-      torsoY = -0.58 * p;
-      torsoX = 0.14 * p;
-      rShX = -2.65 * p - 0.25;
-      rElX = THREE.MathUtils.lerp(-1.4, -0.25, p);
-      lShX = -0.6;
-      lElX = -1.6;
-      lHipX = -0.42 * p;
-      lKneeX = 0.68 * p + 0.2;
+      // Explosive standing rising uppercut with athletic coil & snap
+      bodyY = -0.1 * Math.max(0, 1 - progress * 5) + 0.22 * pPos;
+      torsoY = -0.62 * pSnap;
+      torsoX = THREE.MathUtils.lerp(0.18, -0.16, pPos);
+      rShX = THREE.MathUtils.lerp(-0.82, -2.72, pPos);
+      rElX = THREE.MathUtils.lerp(-1.58, -0.22, pPos);
+      lShX = -0.96;
+      lElX = -1.7;
+      lHipX = -0.4 * pPos - 0.14;
+      lKneeX = 0.62 * pPos + 0.24;
     }
   }
   if (isCrouching && (action === 'punch1' || action === 'punch2')) {
     bodyY = -0.4;
-    torsoX += 0.26;
-    lHipX = -0.88;
+    torsoX += 0.24;
+    lHipX = -0.92;
     rHipX = -0.84;
-    lKneeX = 1.38;
-    rKneeX = 1.34;
+    lKneeX = 1.44;
+    rKneeX = 1.32;
   } else if (isAirborne && (action === 'punch1' || action === 'punch2' || action === 'punch3')) {
-    const p = Math.sin(progress * Math.PI);
     bodyY = 0.04;
-    torsoX = 0.36;
-    lHipX = -0.82;
+    torsoX = 0.36 * pPos + 0.1;
+    lHipX = -0.86;
     rHipX = -0.56;
-    lKneeX = 1.24;
+    lKneeX = 1.32;
     rKneeX = 0.96;
-    rShX = -1.85 * p - 0.3;
-    rElX = THREE.MathUtils.lerp(-1.4, -0.06, p);
+    rShX = THREE.MathUtils.lerp(-0.95, -1.88, pPos);
+    rElX = THREE.MathUtils.lerp(-1.45, -0.06, pPos);
   } else if (action === 'kick') {
-    const p = Math.sin(progress * Math.PI);
+    const { chamber, extend } = chamberCurve(progress);
     if (isAirborne) {
-      // Flying arcade jump kick
-      bodyY = 0.06;
-      torsoX = -0.44 * p;
-      torsoY = -0.38 * p;
-      rHipX = -1.62 * p - 0.32;
-      rKneeX = THREE.MathUtils.lerp(0.6, 0.04, p);
-      lHipX = -0.94;
-      lKneeX = 1.38;
-      lShX = -1.2;
-      rShX = -0.75;
-      lElX = -1.45;
-      rElX = -1.25;
+      // Chambered high flying kick aimed straight at opponent
+      bodyY = 0.08 * chamber + 0.04;
+      torsoX = -0.56 * extend;
+      torsoY = -0.14 * chamber;
+      rHipX = THREE.MathUtils.lerp(-0.48, -1.42, chamber) - 0.56 * extend;
+      rKneeX = THREE.MathUtils.lerp(1.42, 0.02, extend) * chamber + 0.45 * (1 - chamber);
+      lHipX = -1.04;
+      lKneeX = 1.48;
+      lShX = -1.24;
+      rShX = -0.78;
+      lElX = -1.52;
+      rElX = -1.36;
     } else {
-      // High straight lean-back arcade side kick matching 0:05 & 0:23
-      bodyY = 0.06 * p;
-      torsoX = -0.58 * p;
-      torsoY = -0.56 * p;
-      rHipX = -2.12 * p;
-      rKneeX = THREE.MathUtils.lerp(0.45, 0.02, p);
-      lHipX = 0.16 * p;
-      lKneeX = 0.18;
-      lShX = -1.2;
-      rShX = -0.7;
-      lElX = -1.48;
-      rElX = -1.2;
+      // Crisp chambered high kick aimed straight at opponent
+      bodyY = 0.08 * extend - 0.04 * chamber * (1 - extend);
+      torsoX = -0.62 * extend;
+      torsoY = -0.18 * chamber;
+      rHipX = THREE.MathUtils.lerp(-0.22, -1.48, chamber) - 0.72 * extend;
+      rKneeX = chamber < 0.02 ? 0.34 : THREE.MathUtils.lerp(1.62, 0.02, extend);
+      lHipX = 0.18 * extend - 0.12 * (1 - extend);
+      lKneeX = 0.14;
+      lShX = -1.22;
+      rShX = -0.76;
+      lElX = -1.56;
+      rElX = -1.36;
     }
   } else if (action === 'sweep') {
-    const p = Math.sin(progress * Math.PI);
-    bodyY = -0.52 * p;
-    torsoX = -0.46 * p;
-    torsoY = -0.86 * p;
-    lHipX = -0.94 * p;
-    lKneeX = 1.4 * p;
-    rHipX = -1.68 * p;
-    rKneeX = 0.03;
+    const { chamber, extend } = chamberCurve(progress);
+    const drop = Math.max(chamber * 0.85, extend);
+    bodyY = -0.56 * drop;
+    torsoX = -0.34 * extend;
+    torsoY = -0.22 * drop;
+    lHipX = -1.06 * drop - 0.18 * (1 - drop);
+    lKneeX = 1.56 * drop + 0.32 * (1 - drop);
+    rHipX = THREE.MathUtils.lerp(-0.2, -1.68, extend);
+    rKneeX = THREE.MathUtils.lerp(0.4, 0.02, extend);
     lShX = -0.85;
     rShX = -0.72;
     lElX = -0.9;
@@ -1425,7 +1471,6 @@ export function animateFighterRig(
     lKneeX = THREE.MathUtils.lerp(1.18, 0.44, e);
     rKneeX = THREE.MathUtils.lerp(0.92, 0.28, e);
   } else if (action === 'super') {
-    // Dramatic ascending superhero uppercut / sky-hover stance for full 2.8s spectacle
     bodyY = Math.sin(elapsed * 7.5) * 0.14;
     bodyRotX = 0.24;
     torsoX = -0.2;
@@ -1441,18 +1486,20 @@ export function animateFighterRig(
     rHipX = -0.52;
     rKneeX = 0.94;
   } else if (action === 'block') {
-    bodyY = -0.14;
-    torsoX = 0.18;
-    lShX = -1.28;
-    rShX = -1.28;
-    lShZ = -0.48;
-    rShZ = 0.48;
-    lElX = -1.52;
-    rElX = -1.52;
-    lHipX = -0.32;
+    // Tight high-guard boxer shell protecting chin and temples
+    bodyY = -0.15;
+    torsoX = 0.2;
+    torsoY = -0.16;
+    lShX = -1.36;
+    rShX = -1.36;
+    lShZ = -0.56;
+    rShZ = 0.56;
+    lElX = -1.78;
+    rElX = -1.78;
+    lHipX = -0.34;
     rHipX = 0.28;
-    lKneeX = 0.48;
-    rKneeX = 0.48;
+    lKneeX = 0.52;
+    rKneeX = 0.46;
   } else if (action === 'hitstun' || action === 'grabbed') {
     if (action === 'grabbed') {
       torsoX = -0.22;
@@ -1467,39 +1514,95 @@ export function animateFighterRig(
       lKneeX = 0.3;
       rKneeX = 0.26;
     } else {
-      // Sharp backward snap-recoil when taking damage
-      torsoX = -0.58;
-      bodyRotX = -0.16;
-      bodyY = -0.06;
-      lShX = 0.55;
-      rShX = 0.55;
-      lShZ = -0.62;
-      rShZ = 0.62;
+      const decay = 1 - Math.pow(THREE.MathUtils.clamp(progress, 0, 1), 1.6);
+      const recoil = Math.max(0.28, decay);
+      if (hitKind === 'high') {
+        torsoX = -0.68 * recoil;
+        bodyRotX = -0.22 * recoil;
+        bodyY = 0.04 * recoil;
+      } else if (hitKind === 'low') {
+        torsoX = 0.52 * recoil;
+        bodyRotX = 0.08 * recoil;
+        bodyY = -0.18 * recoil;
+      } else {
+        torsoX = -0.52 * recoil;
+        bodyRotX = -0.16 * recoil;
+        bodyY = -0.06 * recoil;
+      }
+      lShX = 0.5;
+      rShX = 0.5;
+      lShZ = -0.6;
+      rShZ = 0.6;
       lElX = -0.35;
       rElX = -0.35;
-      lHipX = -0.22;
-      rHipX = 0.32;
+      lHipX = -0.24;
+      rHipX = 0.3 * recoil + 0.08;
       lKneeX = 0.52;
       rKneeX = 0.42;
     }
   } else if (action === 'knockdown') {
-    bodyY = 0.24;
-    bodyRotX = -Math.PI / 2 + 0.15;
-    lShX = 0.5;
-    rShX = -0.4;
+    const t = THREE.MathUtils.clamp(progress, 0, 1);
+    if (isAirborne) {
+      const arc = Math.min(1, t * 2.1);
+      const eased = 1 - Math.pow(1 - arc, 2);
+      bodyRotX = THREE.MathUtils.lerp(-0.56, -1.48, eased);
+      bodyY = 0.16;
+      torsoX = -0.14;
+      lShX = 0.24;
+      rShX = 0.18;
+      lShZ = -0.82;
+      rShZ = 0.82;
+      lHipX = -0.56;
+      lKneeX = 0.92;
+      rHipX = -0.34;
+      rKneeX = 0.58;
+    } else if (t < 0.18) {
+      const k = t / 0.18;
+      const slam = 1 - Math.pow(1 - k, 2);
+      const bounce = Math.sin(k * Math.PI);
+      bodyRotX = THREE.MathUtils.lerp(-1.12, -Math.PI / 2, slam) + bounce * 0.12;
+      bodyY = 0.16 + bounce * 0.09;
+      torsoX = 0.04;
+      lShX = 0.2;
+      rShX = 0.16;
+      lShZ = -0.92;
+      rShZ = 0.92;
+      lHipX = -0.38;
+      lKneeX = 0.68;
+      rHipX = -0.16;
+      rKneeX = 0.28;
+    } else {
+      bodyRotX = -Math.PI / 2;
+      bodyY = 0.16;
+      torsoX = 0.02 + Math.sin(elapsed * 3.4) * 0.015;
+      lShX = 0.12;
+      rShX = 0.1;
+      lShZ = -0.98;
+      rShZ = 0.98;
+      lElX = -0.2;
+      rElX = -0.2;
+      lHipX = -0.22;
+      lKneeX = 0.44;
+      rHipX = -0.05;
+      rKneeX = 0.12;
+    }
   } else if (action === 'victory') {
     const style = ((victoryStyle % 6) + 6) % 6;
     if (style === 0) {
-      // Champion double-fist bounce cheer
-      const cheer = Math.abs(Math.sin(elapsed * 5.2));
-      bodyY = cheer * 0.14;
-      torsoX = -0.08;
-      lShX = -2.55 + Math.sin(elapsed * 7) * 0.18;
-      rShX = -2.55 - Math.sin(elapsed * 7) * 0.18;
-      lShZ = -0.38;
-      rShZ = 0.38;
-      lElX = -0.25;
-      rElX = -0.25;
+      // Wide triumphant lunge with open raised victory arms
+      const cheer = Math.sin(elapsed * 4.8);
+      bodyY = -0.08 + Math.abs(cheer) * 0.05;
+      torsoX = -0.14;
+      lShX = -2.42 + cheer * 0.1;
+      rShX = -2.42 - cheer * 0.1;
+      lShZ = -0.82;
+      rShZ = 0.82;
+      lElX = -0.28;
+      rElX = -0.28;
+      lHipX = -0.48;
+      lKneeX = 0.82;
+      rHipX = 0.24;
+      rKneeX = 0.22;
     } else if (style === 1) {
       // Confident arms-crossed hero nod
       bodyY = Math.sin(elapsed * 2.8) * 0.02;
@@ -1656,7 +1759,7 @@ export function animateFighterRig(
   rig.contactShadow.scale.setScalar(shadowScale);
   (rig.contactShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(
     0.12,
-    0.54 - altitude * 0.14
+    0.66 - altitude * 0.15
   );
 
   // Anti-gravity foot thrusters & hover glow

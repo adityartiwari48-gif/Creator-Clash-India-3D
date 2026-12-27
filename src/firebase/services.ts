@@ -41,6 +41,7 @@ import {
   LeaderboardEntry,
   MatchRecord,
   PlayerProfileData,
+  STARTING_RP,
   extractCleanPlayerName,
   sanitizeCustomHandle,
 } from '../data/ranks';
@@ -538,6 +539,16 @@ export async function loadPlayerLeaderboardProfile(
     const snap = await getDoc(doc(db, 'leaderboard', user.uid));
     if (!snap.exists()) return null;
     const d = snap.data();
+    const wins = clampInt(d.wins, 0, 99999, 0);
+    const losses = clampInt(d.losses, 0, 99999, 0);
+    const played = clampInt(d.played, 0, 99999, 0);
+    const rawRp = clampInt(d.rp, 0, 99999, STARTING_RP);
+    const rawBestRp = clampInt(d.bestRp, 0, 99999, STARTING_RP);
+    const isUntouchedLegacy =
+      played === 0 &&
+      wins === 0 &&
+      losses === 0 &&
+      ((rawRp === 1000 && rawBestRp === 1000) || (rawRp === 600 && rawBestRp === 600));
     return {
       uid: user.uid,
       handle:
@@ -548,11 +559,11 @@ export async function loadPlayerLeaderboardProfile(
         typeof d.avatarFighterId === 'string' && d.avatarFighterId.length > 0
           ? (d.avatarFighterId as FighterId)
           : 'sourav_joshi',
-      rp: clampInt(d.rp, 0, 99999, 1000),
-      bestRp: clampInt(d.bestRp, 0, 99999, 1000),
-      wins: clampInt(d.wins, 0, 99999, 0),
-      losses: clampInt(d.losses, 0, 99999, 0),
-      played: clampInt(d.played, 0, 99999, 0),
+      rp: isUntouchedLegacy ? STARTING_RP : rawRp,
+      bestRp: isUntouchedLegacy ? STARTING_RP : rawBestRp,
+      wins,
+      losses,
+      played,
       won: clampInt(d.won, 0, 99999, 0),
       bestStreak: clampInt(d.bestStreak, 0, 99999, 0),
       favFighterId:
@@ -580,8 +591,8 @@ export async function upsertLeaderboardProfile(
     uid: user.uid,
     handle: safeHandle,
     avatarFighterId: String(profile.avatarFighterId || 'sourav_joshi').slice(0, 40),
-    rp: clampInt(profile.rp, 0, 99999, 1000),
-    bestRp: clampInt(profile.bestRp, 0, 99999, 1000),
+    rp: clampInt(profile.rp, 0, 99999, STARTING_RP),
+    bestRp: clampInt(profile.bestRp, 0, 99999, STARTING_RP),
     wins: clampInt(profile.wins, 0, 99999, 0),
     losses: clampInt(profile.losses, 0, 99999, 0),
     played: clampInt(profile.played, 0, 99999, 0),
@@ -608,15 +619,25 @@ export async function upsertLeaderboardProfile(
 
 function mapLeaderboardDoc(d: QueryDocumentSnapshot<DocumentData> | { id: string; data: () => DocumentData }): LeaderboardEntry {
   const data = d.data();
+  const wins = clampInt(data.wins, 0, 99999, 0);
+  const losses = clampInt(data.losses, 0, 99999, 0);
+  const played = clampInt(data.played, 0, 99999, 0);
+  const rawRp = clampInt(data.rp, 0, 99999, STARTING_RP);
+  const rawBestRp = clampInt(data.bestRp, 0, 99999, STARTING_RP);
+  const isUntouchedLegacy =
+    played === 0 &&
+    wins === 0 &&
+    losses === 0 &&
+    ((rawRp === 1000 && rawBestRp === 1000) || (rawRp === 600 && rawBestRp === 600));
   return {
     uid: String(data.uid || d.id),
     handle: typeof data.handle === 'string' && data.handle.trim() ? data.handle : 'Player',
     avatarFighterId: (data.avatarFighterId as FighterId) || 'sourav_joshi',
-    rp: clampInt(data.rp, 0, 99999, 1000),
-    bestRp: clampInt(data.bestRp, 0, 99999, 1000),
-    wins: clampInt(data.wins, 0, 99999, 0),
-    losses: clampInt(data.losses, 0, 99999, 0),
-    played: clampInt(data.played, 0, 99999, 0),
+    rp: isUntouchedLegacy ? STARTING_RP : rawRp,
+    bestRp: isUntouchedLegacy ? STARTING_RP : rawBestRp,
+    wins,
+    losses,
+    played,
     won: clampInt(data.won, 0, 99999, 0),
     bestStreak: clampInt(data.bestStreak, 0, 99999, 0),
     favFighterId: (data.favFighterId as FighterId) || (data.avatarFighterId as FighterId) || 'sourav_joshi',
@@ -841,7 +862,7 @@ export async function addCreatorWarPoints(
   monthKey: string
 ): Promise<void> {
   if (!user.emailVerified) return;
-  const safeDelta = Math.max(1, Math.min(50, Math.floor(delta)));
+  const safeDelta = Math.max(1, Math.min(100, Math.floor(delta)));
   const safeClub = String(clubId).toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 40);
   if (safeClub.length < 2) return;
   const ref = doc(db, 'creator_wars', safeClub);

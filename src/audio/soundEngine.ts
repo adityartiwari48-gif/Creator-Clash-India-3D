@@ -720,6 +720,98 @@ class SoundManager {
     this.playFilteredNoise(0.11, 0.16 * amp, 420, 120);
   }
 
+  // 5c. High-Impact "PATKI" Body Slam: Deep booming sub-bass drop + resonant mat crack
+  public playPatkiSlam(): void {
+    if (this.sfxMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.sfxGain || ctx.destination;
+
+    // Deep booming sub-bass drop (148Hz -> 24Hz)
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(148, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.42);
+    subGain.gain.setValueAtTime(0.68, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    sub.connect(subGain);
+    subGain.connect(out);
+    sub.start(now);
+    sub.stop(now + 0.5);
+
+    // Saturated chest-thump sawtooth body through lowpass
+    const thump = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const thumpGain = ctx.createGain();
+    thump.type = 'sawtooth';
+    thump.frequency.setValueAtTime(118, now);
+    thump.frequency.exponentialRampToValueAtTime(30, now + 0.28);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(480, now);
+    filter.frequency.exponentialRampToValueAtTime(75, now + 0.28);
+    thumpGain.gain.setValueAtTime(0.36, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.31);
+    thump.connect(filter);
+    filter.connect(thumpGain);
+    thumpGain.connect(out);
+    thump.start(now);
+    thump.stop(now + 0.33);
+
+    // Heavy floor crunch & mat shock rattle
+    this.playFilteredNoise(0.22, 0.34, 920, 95, 0, 1.1);
+
+    // Secondary micro-bounce thud (offset 175ms)
+    const bounce = ctx.createOscillator();
+    const bounceGain = ctx.createGain();
+    bounce.type = 'sine';
+    bounce.frequency.setValueAtTime(92, now + 0.175);
+    bounce.frequency.exponentialRampToValueAtTime(34, now + 0.34);
+    bounceGain.gain.setValueAtTime(0.28, now + 0.175);
+    bounceGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    bounce.connect(bounceGain);
+    bounceGain.connect(out);
+    bounce.start(now + 0.175);
+    bounce.stop(now + 0.38);
+  }
+
+  // 5d. Cinematic SHAKTI Freeze-Frame Comic Flash Sting
+  public playSuperFreezeFlash(): void {
+    if (this.sfxMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.sfxGain || ctx.destination;
+
+    const drop = ctx.createOscillator();
+    const dropGain = ctx.createGain();
+    drop.type = 'sine';
+    drop.frequency.setValueAtTime(220, now);
+    drop.frequency.exponentialRampToValueAtTime(42, now + 0.35);
+    dropGain.gain.setValueAtTime(0.38, now);
+    dropGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    drop.connect(dropGain);
+    dropGain.connect(out);
+    drop.start(now);
+    drop.stop(now + 0.4);
+
+    [880, 1318.5, 1760].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + i * 0.02;
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.12, t + 0.28);
+      g.gain.setValueAtTime(0.14, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.34);
+    });
+  }
+
   // 6. Super Power ("SHAKTI") Activation: Dramatic rising electric charge sweep
   public playSuperActivate(): void {
     if (this.sfxMuted) return;

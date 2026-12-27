@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { ArenaId, FighterConfig, FighterId, RealFaceCrop } from '../types/game';
 import { getFighterAvatarUrl } from '../utils/facePortrait';
-import { EMBEDDED_FIGHTER_PORTRAITS } from '../data/fighterPortraits';
+import {
+  getCached3DPortrait,
+  request3DPortrait,
+  subscribe3DPortrait,
+} from './portrait3DRenderer';
 import { getSculptProfile } from './fighterSculpt';
 
 function createCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -279,43 +283,35 @@ export function createDynamicFanPosterTexture(
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
 
-  const embedded = EMBEDDED_FIGHTER_PORTRAITS[fighter.id];
-  const crop = fighter.hudPortrait ?? fighter.realFaceCrop;
-  const img = new Image();
-  if (!embedded && crop && crop.imageUrl.startsWith('http')) {
-    img.crossOrigin = 'anonymous';
-  }
-  img.onload = () => {
-    if (img.naturalWidth <= 0) return;
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(42, 82, 172, 152, 16);
-    ctx.clip();
-    if (!embedded && crop) {
-      const sx = (crop.portraitSx ?? crop.sx) * img.width;
-      const sy = (crop.portraitSy ?? crop.sy) * img.height;
-      const sz = (crop.portraitSize ?? crop.size) * img.width;
-      ctx.drawImage(img, sx, sy, sz, sz, 42, 82, 172, 152);
-    } else {
+  const drawPortraitOnBanner = (dataUrl: string) => {
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth <= 0) return;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(42, 82, 172, 152, 16);
+      ctx.clip();
       ctx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, 42, 82, 172, 152);
-    }
-    ctx.restore();
+      ctx.restore();
 
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.roundRect(42, 82, 172, 152, 16);
-    ctx.stroke();
-    tex.needsUpdate = true;
-  };
-  img.onerror = () => {
-    const fallbackUrl = getFighterAvatarUrl(fighter);
-    if (img.src !== fallbackUrl) {
-      img.src = fallbackUrl;
-    }
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.roundRect(42, 82, 172, 152, 16);
+      ctx.stroke();
+      tex.needsUpdate = true;
+    };
+    img.src = dataUrl;
   };
 
-  img.src = embedded ?? (crop ? crop.imageUrl : getFighterAvatarUrl(fighter));
+  const cached3d = getCached3DPortrait(fighter.id);
+  drawPortraitOnBanner(cached3d ?? getFighterAvatarUrl(fighter));
+  if (!cached3d) {
+    subscribe3DPortrait(fighter.id, (renderedUrl) => {
+      drawPortraitOnBanner(renderedUrl);
+    });
+    request3DPortrait(fighter);
+  }
   return tex;
 }
 
@@ -1491,9 +1487,10 @@ export function createMemeTexture(label: string, bgHex: string): THREE.CanvasTex
 
 export function createContactShadowTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = createCanvas(128, 128);
-  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
-  grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.32)');
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(12, 10, 6, 0.82)');
+  grad.addColorStop(0.32, 'rgba(16, 13, 8, 0.56)');
+  grad.addColorStop(0.65, 'rgba(18, 14, 10, 0.22)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
@@ -1812,203 +1809,6 @@ function drawCaricatureFaceCutout(
   ctx.restore();
 }
 
-function knockoutLightBackground(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number
-): void {
-  const imgData = ctx.getImageData(0, 0, width, height);
-  const data = imgData.data;
-  const total = width * height;
-  const visited = new Uint8Array(total);
-  const isBg = new Uint8Array(total);
-  const queue = new Int32Array(total);
-  let head = 0;
-  let tail = 0;
-
-  const isNearWhite = (idx: number): boolean => {
-    const o = idx * 4;
-    const a = data[o + 3];
-    if (a < 18) return true;
-    const r = data[o];
-    const g = data[o + 1];
-    const b = data[o + 2];
-    return r > 225 && g > 225 && b > 225;
-  };
-
-  // Flood-fill from outer borders to remove connected white / light-grey square backgrounds
-  for (let x = 0; x < width; x++) {
-    const top = x;
-    const bot = (height - 1) * width + x;
-    if (!visited[top] && isNearWhite(top)) {
-      visited[top] = 1;
-      queue[tail++] = top;
-    }
-    if (!visited[bot] && isNearWhite(bot)) {
-      visited[bot] = 1;
-      queue[tail++] = bot;
-    }
-  }
-  for (let y = 1; y < height - 1; y++) {
-    const left = y * width;
-    const right = y * width + (width - 1);
-    if (!visited[left] && isNearWhite(left)) {
-      visited[left] = 1;
-      queue[tail++] = left;
-    }
-    if (!visited[right] && isNearWhite(right)) {
-      visited[right] = 1;
-      queue[tail++] = right;
-    }
-  }
-
-  while (head < tail) {
-    const idx = queue[head++];
-    isBg[idx] = 1;
-    const x = idx % width;
-    const y = (idx - x) / width;
-
-    if (x > 0) {
-      const n = idx - 1;
-      if (!visited[n] && isNearWhite(n)) {
-        visited[n] = 1;
-        queue[tail++] = n;
-      }
-    }
-    if (x + 1 < width) {
-      const n = idx + 1;
-      if (!visited[n] && isNearWhite(n)) {
-        visited[n] = 1;
-        queue[tail++] = n;
-      }
-    }
-    if (y > 0) {
-      const n = idx - width;
-      if (!visited[n] && isNearWhite(n)) {
-        visited[n] = 1;
-        queue[tail++] = n;
-      }
-    }
-    if (y + 1 < height) {
-      const n = idx + width;
-      if (!visited[n] && isNearWhite(n)) {
-        visited[n] = 1;
-        queue[tail++] = n;
-      }
-    }
-  }
-
-  // Also clear any enclosed near-white/light-grey pockets outside the central eyes/mouth oval
-  const cx = width * 0.5;
-  const cy = height * 0.52;
-  const innerRx = width * 0.21;
-  const innerRy = height * 0.25;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const idx = y * width + x;
-      if (isBg[idx]) {
-        data[idx * 4 + 3] = 0;
-        continue;
-      }
-      const dx = (x - cx) / innerRx;
-      const dy = (y - cy) / innerRy;
-      if (dx * dx + dy * dy > 1 && isNearWhite(idx)) {
-        isBg[idx] = 1;
-        data[idx * 4 + 3] = 0;
-      }
-    }
-  }
-
-  // Smooth anti-aliased edge feathering along cutout boundaries
-  const origAlpha = new Uint8Array(total);
-  for (let i = 0; i < total; i++) {
-    origAlpha[i] = data[i * 4 + 3];
-  }
-
-  for (let y = 1; y < height - 1; y++) {
-    for (let x = 1; x < width - 1; x++) {
-      const idx = y * width + x;
-      const a = origAlpha[idx];
-      if (a === 0) continue;
-
-      let bgNeighbors = 0;
-      for (let oy = -1; oy <= 1; oy++) {
-        for (let ox = -1; ox <= 1; ox++) {
-          if (ox === 0 && oy === 0) continue;
-          if (origAlpha[(y + oy) * width + (x + ox)] === 0) {
-            bgNeighbors++;
-          }
-        }
-      }
-
-      if (bgNeighbors > 0) {
-        const o = idx * 4;
-        const r = data[o];
-        const g = data[o + 1];
-        const b = data[o + 2];
-        const minC = Math.min(r, g, b);
-        const maxC = Math.max(r, g, b);
-        const isLightFringe = minC > 195 && maxC - minC < 36;
-        const edgeFade = isLightFringe
-          ? Math.max(0, Math.min(1, (226 - minC) / 36)) * (1 - bgNeighbors * 0.08)
-          : 1 - bgNeighbors * 0.06;
-        data[o + 3] = Math.round(a * Math.max(0, Math.min(1, edgeFade)));
-      }
-    }
-  }
-
-  ctx.putImageData(imgData, 0, 0);
-}
-
-function drawCroppedPhotoHeadCutout(
-  ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
-  crop: RealFaceCrop,
-  size: number,
-  _accentHex?: string
-): void {
-  const [tmp, tctx] = createCanvas(size, size);
-  const px = Math.max(0, crop.sx * img.width);
-  const py = Math.max(0, crop.sy * img.height);
-  const pw = Math.max(8, Math.min(img.width - px, crop.size * img.width));
-  const ph = Math.max(8, Math.min(img.height - py, crop.size * img.width));
-
-  const pad = Math.round(size * 0.06);
-  const drawSize = size - pad * 2;
-  const cx = size * 0.5;
-  const cy = size * 0.5;
-
-  tctx.imageSmoothingEnabled = true;
-  tctx.imageSmoothingQuality = 'high';
-  tctx.filter = 'contrast(1.07) saturate(1.08) brightness(1.04)';
-  tctx.drawImage(img, px, py, pw, ph, pad, pad, drawSize, drawSize);
-  tctx.filter = 'none';
-
-  // Automatic light/white background knockout with smooth anti-aliased edges
-  knockoutLightBackground(tctx, size, size);
-
-  // Soft head-shaped edge feather so outer portrait vignette/corners never form a square box
-  tctx.globalCompositeOperation = 'destination-in';
-  const rx = drawSize * 0.43;
-  const ry = drawSize * 0.48;
-  const maskGrad = tctx.createRadialGradient(cx, cy - size * 0.01, rx * 0.72, cx, cy, ry * 1.01);
-  maskGrad.addColorStop(0, 'rgba(255,255,255,1)');
-  maskGrad.addColorStop(0.8, 'rgba(255,255,255,0.97)');
-  maskGrad.addColorStop(0.94, 'rgba(255,255,255,0.42)');
-  maskGrad.addColorStop(1, 'rgba(255,255,255,0)');
-
-  tctx.save();
-  tctx.beginPath();
-  tctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-  tctx.clip();
-  tctx.fillStyle = maskGrad;
-  tctx.fillRect(0, 0, size, size);
-  tctx.restore();
-  tctx.globalCompositeOperation = 'source-over';
-
-  ctx.clearRect(0, 0, size, size);
-  ctx.drawImage(tmp, 0, 0, size, size);
-}
 
 export function createSuperHeadGlowTexture(): THREE.CanvasTexture {
   const size = 256;
@@ -2050,93 +1850,11 @@ export function createBillboardFaceTexture(
   tex.anisotropy = anisotropy;
   tex.needsUpdate = true;
 
-  let customFaceLoaded = false;
-
-  const embeddedPortrait = EMBEDDED_FIGHTER_PORTRAITS[fighter.id];
-
-  const loadPhotoFallback = () => {
-    const crop = fighter.realFaceCrop ?? fighter.hudPortrait;
-    if (!crop) {
-      drawCaricatureFaceCutout(ctx, fighter, outSize, skinTintHex);
-      tex.needsUpdate = true;
-      return;
-    }
-    const srcUrl = embeddedPortrait ?? crop.imageUrl;
-    const effectiveCrop: RealFaceCrop = embeddedPortrait
-      ? { imageUrl: embeddedPortrait, sx: 0, sy: 0, size: 1 }
-      : crop;
-    const fallbackImg = new Image();
-    if (srcUrl.startsWith('http')) {
-      fallbackImg.crossOrigin = 'anonymous';
-    }
-    fallbackImg.onload = () => {
-      if (customFaceLoaded || fallbackImg.naturalWidth <= 0) return;
-      drawCroppedPhotoHeadCutout(ctx, fallbackImg, effectiveCrop, outSize, skinTintHex);
-      tex.needsUpdate = true;
-    };
-    fallbackImg.onerror = () => {
-      if (!customFaceLoaded) {
-        drawCaricatureFaceCutout(ctx, fighter, outSize, skinTintHex);
-        tex.needsUpdate = true;
-      }
-    };
-    fallbackImg.src = srcUrl;
-    if (fallbackImg.complete && fallbackImg.naturalWidth > 0) {
-      drawCroppedPhotoHeadCutout(ctx, fallbackImg, effectiveCrop, outSize, skinTintHex);
-      tex.needsUpdate = true;
-    }
-  };
-
-  // Load crisp real photo cutout immediately (embedded base64 = 0 HTTP requests, instant display)
-  loadPhotoFallback();
-
+  drawCaricatureFaceCutout(ctx, fighter, outSize, skinTintHex);
+  tex.needsUpdate = true;
   return tex;
 }
 
-function sampleCanvasSkinColor(
-  ctx: CanvasRenderingContext2D,
-  size: number,
-  fallbackHex: string
-): string {
-  try {
-    const samplePts: [number, number][] = [
-      [0.34, 0.56],
-      [0.66, 0.56],
-      [0.5, 0.28],
-    ];
-    let rSum = 0;
-    let gSum = 0;
-    let bSum = 0;
-    let count = 0;
-    for (const [fx, fy] of samplePts) {
-      const sx = Math.round(fx * size);
-      const sy = Math.round(fy * size);
-      const data = ctx.getImageData(sx - 5, sy - 5, 10, 10).data;
-      for (let i = 0; i < data.length; i += 4) {
-        const a = data[i + 3];
-        const r = data[i];
-        const g = data[i + 1];
-        const b = data[i + 2];
-        // Ignore transparent pixels, very bright glare, and dark hair/glasses
-        if (a > 210 && r > 90 && r + g + b > 240 && !(r > 228 && g > 228 && b > 228)) {
-          rSum += r;
-          gSum += g;
-          bSum += b;
-          count++;
-        }
-      }
-    }
-    if (count > 12) {
-      const r = Math.round(rSum / count);
-      const g = Math.round(gSum / count);
-      const b = Math.round(bSum / count);
-      return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
-    }
-  } catch {
-    // Ignore tainted canvas reads
-  }
-  return fallbackHex;
-}
 
 /**
  * Projects `/faces/<id>.png` (or cropped real portrait fallback) cleanly onto
@@ -2167,78 +1885,7 @@ export function createProjected3DHeadTexture(
   tex.anisotropy = anisotropy;
   tex.needsUpdate = true;
 
-  const finalizeProjectedFace = (srcCanvas: HTMLCanvasElement, srcCtx: CanvasRenderingContext2D) => {
-    knockoutLightBackground(srcCtx, outSize, outSize);
-    const sampledHex = sampleCanvasSkinColor(srcCtx, outSize, fallbackSkinHex);
-    onSkinColorSampled?.(sampledHex);
-
-    // Feather outer perimeter into sampled skin tone so temples/jaw/forehead blend seamlessly on 3D skull
-    srcCtx.globalCompositeOperation = 'destination-in';
-    const cx = outSize * 0.5;
-    const cy = outSize * 0.5;
-    const rx = outSize * 0.43;
-    const ry = outSize * 0.46;
-    const maskGrad = srcCtx.createRadialGradient(cx, cy, rx * 0.58, cx, cy, ry * 0.98);
-    maskGrad.addColorStop(0, 'rgba(255,255,255,1)');
-    maskGrad.addColorStop(0.7, 'rgba(255,255,255,0.95)');
-    maskGrad.addColorStop(0.9, 'rgba(255,255,255,0.38)');
-    maskGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    srcCtx.save();
-    srcCtx.beginPath();
-    srcCtx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    srcCtx.clip();
-    srcCtx.fillStyle = maskGrad;
-    srcCtx.fillRect(0, 0, outSize, outSize);
-    srcCtx.restore();
-    srcCtx.globalCompositeOperation = 'source-over';
-
-    ctx.fillStyle = sampledHex;
-    ctx.fillRect(0, 0, outSize, outSize);
-    ctx.drawImage(srcCanvas, 0, 0, outSize, outSize);
-    tex.needsUpdate = true;
-  };
-
-  const embeddedPortrait = EMBEDDED_FIGHTER_PORTRAITS[fighter.id];
-
-  const loadPhotoFallback = () => {
-    const crop = fighter.realFaceCrop ?? fighter.hudPortrait;
-    const srcUrl = embeddedPortrait ?? crop?.imageUrl;
-    if (!srcUrl) return;
-    const fallbackImg = new Image();
-    if (srcUrl.startsWith('http')) {
-      fallbackImg.crossOrigin = 'anonymous';
-    }
-    fallbackImg.onload = () => {
-      if (fallbackImg.naturalWidth <= 0) return;
-      const [tmp, tctx] = createCanvas(outSize, outSize);
-      const pad = Math.round(outSize * 0.04);
-      tctx.imageSmoothingEnabled = true;
-      tctx.imageSmoothingQuality = 'high';
-      try {
-        tctx.filter = 'contrast(1.06) saturate(1.06) brightness(1.03)';
-      } catch {
-        // ignore unsupported filter
-      }
-      if (embeddedPortrait || !crop) {
-        tctx.drawImage(fallbackImg, 0, 0, fallbackImg.naturalWidth, fallbackImg.naturalHeight, pad, pad, outSize - pad * 2, outSize - pad * 2);
-      } else {
-        const px = Math.max(0, crop.sx * fallbackImg.width);
-        const py = Math.max(0, crop.sy * fallbackImg.height);
-        const pw = Math.max(8, Math.min(fallbackImg.width - px, crop.size * fallbackImg.width));
-        const ph = Math.max(8, Math.min(fallbackImg.height - py, crop.size * fallbackImg.width));
-        tctx.drawImage(fallbackImg, px, py, pw, ph, pad, pad, outSize - pad * 2, outSize - pad * 2);
-      }
-      try {
-        tctx.filter = 'none';
-      } catch {
-        // ignore unsupported filter
-      }
-      finalizeProjectedFace(tmp, tctx);
-    };
-    fallbackImg.src = srcUrl;
-  };
-
-  loadPhotoFallback();
-
+  // Keep procedural 3D caricature face texture without real creator photos
+  void onSkinColorSampled;
   return tex;
 }

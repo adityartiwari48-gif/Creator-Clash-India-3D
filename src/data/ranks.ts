@@ -20,6 +20,8 @@ export interface RankTierDef {
   barColorClass: string;
 }
 
+export const STARTING_RP = 800;
+
 export const RANK_TIERS: RankTierDef[] = [
   {
     id: 'play_button_king',
@@ -260,8 +262,8 @@ export function createDefaultProfile(
     uid,
     handle: extractCleanPlayerName(displayName, email),
     avatarFighterId: defaultFighterId,
-    rp: 1000,
-    bestRp: 1000,
+    rp: STARTING_RP,
+    bestRp: STARTING_RP,
     wins: 0,
     losses: 0,
     played: 0,
@@ -343,10 +345,18 @@ export function loadLocalPlayerProfile(
     if (!raw) return createDefaultProfile(uid, displayName, email);
     const parsed = JSON.parse(raw) as Partial<PlayerProfileData>;
     const cleanHandle = sanitizeCustomHandle(parsed.handle || '').trim();
+    const isUntouchedLegacyDefault =
+      (parsed.played ?? 0) === 0 &&
+      (parsed.wins ?? 0) === 0 &&
+      (parsed.losses ?? 0) === 0 &&
+      ((parsed.rp === 1000 && parsed.bestRp === 1000) ||
+        (parsed.rp === 600 && parsed.bestRp === 600));
     return {
       ...createDefaultProfile(uid, displayName, email),
       ...parsed,
       uid,
+      rp: isUntouchedLegacyDefault ? STARTING_RP : (parsed.rp ?? STARTING_RP),
+      bestRp: isUntouchedLegacyDefault ? STARTING_RP : (parsed.bestRp ?? STARTING_RP),
       handle: cleanHandle.length >= 2 ? cleanHandle : extractCleanPlayerName(displayName, email),
       fighterCounts:
         parsed.fighterCounts && typeof parsed.fighterCounts === 'object' ? parsed.fighterCounts : {},

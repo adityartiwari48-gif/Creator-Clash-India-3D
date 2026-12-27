@@ -90,6 +90,11 @@ export class ArenaPhysicsWorld {
     }
   }
 
+  public setGravityScale(scale: number): void {
+    const safe = Math.max(0.35, Math.min(1.5, scale));
+    this.world.gravity.set(0, -ARENA_GRAVITY * safe, 0);
+  }
+
   public setupStage(halfWidth: number, masses: [number, number]): [CANNON.Body, CANNON.Body] {
     this.clearBodies();
 
@@ -298,6 +303,41 @@ export class ArenaPhysicsWorld {
         ownsMaterial: false,
       });
     }
+  }
+
+  public spawnDustRing(origin: THREE.Vector3, count = 24, radius = 0.35, outwardSpeed = 5.4): void {
+    const spawnCount = Math.min(count, Math.max(0, 76 - this.trails.length));
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xf1f5f9,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    for (let i = 0; i < spawnCount; i++) {
+      const ang = (i / Math.max(1, spawnCount)) * Math.PI * 2 + (Math.random() - 0.5) * 0.14;
+      const spd = outwardSpeed * (0.85 + Math.random() * 0.32);
+      const mesh = new THREE.Mesh(this.trailGeo, ringMat.clone());
+      mesh.position.set(
+        origin.x + Math.cos(ang) * radius,
+        0.1 + (i % 2) * 0.06,
+        origin.z + Math.sin(ang) * radius
+      );
+      const initScale = 1.15 + Math.random() * 0.55;
+      mesh.scale.setScalar(initScale);
+      this.scene.add(mesh);
+      this.trails.push({
+        mesh,
+        velocity: new THREE.Vector3(
+          Math.cos(ang) * spd,
+          0.95 + Math.random() * 1.15,
+          Math.sin(ang) * spd * 0.85
+        ),
+        life: 0,
+        maxLife: 0.58 + Math.random() * 0.16,
+        ownsMaterial: true,
+      });
+    }
+    ringMat.dispose();
   }
 
   public spawnSkidDust(origin: THREE.Vector3, dirX: number): void {

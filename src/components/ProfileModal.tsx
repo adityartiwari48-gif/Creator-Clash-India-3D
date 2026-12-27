@@ -81,7 +81,6 @@ function FighterCircleAvatar({
 }) {
   const fighter = getFighterById(fighterId);
   const portraitUrl = useFighterPortraitUrl(fighter);
-  const fallbackUrl = fighter.hudPortrait?.imageUrl ?? fighter.realFaceCrop?.imageUrl;
 
   return (
     <div className={`${sizeClass} shrink-0 overflow-hidden rounded-full border-2 ${ringClass} bg-[#1c140e]`}>
@@ -89,11 +88,6 @@ function FighterCircleAvatar({
         src={portraitUrl}
         alt={fighter.name}
         referrerPolicy="no-referrer"
-        onError={(e) => {
-          if (fallbackUrl && e.currentTarget.src !== new URL(fallbackUrl, window.location.href).href) {
-            e.currentTarget.src = fallbackUrl;
-          }
-        }}
         className="h-full w-full object-cover object-top"
       />
     </div>

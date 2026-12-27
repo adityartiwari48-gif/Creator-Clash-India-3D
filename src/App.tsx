@@ -37,6 +37,9 @@ import {
   DHRUVU_AVATURN_GLB_URL,
   ASHU_AVATURN_GLB_URL,
   SAMAYU_AVATURN_GLB_URL,
+  BHUVANU_AVATURN_GLB_URL,
+  ABHYU_AVATURN_GLB_URL,
+  FUKRU_AVATURN_GLB_URL,
   preloadAvaturnGlb,
   queuePreloadAvaturnGlbs,
 } from './engine/avaturnRig';
@@ -81,6 +84,27 @@ import {
   loadShopEffectsSave,
   saveShopEffectsSave,
 } from './data/shopEffects';
+import {
+  CARD_TIER_REWARDS,
+  CardTier,
+  ChaosModifierDef,
+  DailyRetentionState,
+  FRIEND_CHALLENGE_BONUS_COINS,
+  FriendDailyChallenge,
+  RIVAL_REVENGE_COINS,
+  RIVAL_REVENGE_TITLE,
+  RIVAL_REVENGE_XP,
+  STREAK_REWARDS as RETENTION_STREAK_REWARDS,
+  computeStreakClaimStatus,
+  getActiveWeekendChaos,
+  getTotalRetentionBadgeCount,
+  loadDailyRetentionState,
+  parseFriendDailyChallenge,
+  recordCardCombatStat,
+  recordCardMatchResult,
+  saveDailyRetentionState,
+} from './data/dailyRetention';
+import { DailyRetentionModal, RetentionTab } from './components/DailyRetentionModal';
 import { TrophyShelfModal } from './components/TrophyShelfModal';
 import { TournamentModal } from './components/TournamentModal';
 import { PauseMenuModal, PauseMenuTab } from './components/PauseMenuModal';
@@ -433,6 +457,16 @@ export default function App() {
   );
   const fxStateRef = useRef<ShopEffectsSaveState>(fxState);
   fxStateRef.current = fxState;
+  const [showDailyHub, setShowDailyHub] = useState(false);
+  const [dailyHubTab, setDailyHubTab] = useState<RetentionTab>('streak');
+  const [retentionState, setRetentionState] = useState<DailyRetentionState>(() =>
+    loadDailyRetentionState('guest')
+  );
+  const retentionStateRef = useRef<DailyRetentionState>(retentionState);
+  retentionStateRef.current = retentionState;
+  const activeRivalMatchRef = useRef<boolean>(false);
+  const activeFriendChallengeRef = useRef<FriendDailyChallenge | null>(null);
+  const activeChaosOverrideRef = useRef<ChaosModifierDef | null>(null);
   const activeBossEventRef = useRef<BossEventDef | null>(null);
   const dailyRewardReady = canClaimDailyStreak(metaData) || canSpinDailyWheel(metaData);
   const questClaimableCount =
@@ -466,6 +500,35 @@ export default function App() {
     []
   );
 
+  const persistRetentionState = useCallback(
+    (updater: (prev: DailyRetentionState) => DailyRetentionState) => {
+      const uid = authUserRef.current?.uid || 'guest';
+      setRetentionState((prev) => {
+        const next = updater(prev);
+        retentionStateRef.current = next;
+        saveDailyRetentionState(uid, next);
+        return next;
+      });
+    },
+    []
+  );
+
+  // Detect ?challenge=CCI-... invite link on first boot
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const rawParam = new URLSearchParams(window.location.search).get('challenge');
+      if (!rawParam) return;
+      const parsed = parseFriendDailyChallenge(rawParam);
+      if (!parsed) return;
+      persistRetentionState((prev) => ({ ...prev, activeChallenge: parsed }));
+      setDailyHubTab('challenge');
+      setShowDailyHub(true);
+    } catch {
+      // ignore invalid URL params
+    }
+  }, [persistRetentionState]);
+
   const persistMetaData = useCallback((updater: (prev: MetaSaveData) => MetaSaveData) => {
     const uid = authUserRef.current?.uid || 'guest';
     setMetaData((prev) => {
@@ -495,8 +558,12 @@ export default function App() {
       } else if (stat === 'sweep' || stat === 'uppercut' || stat === 'air_attack') {
         persistEngagementData((prev) => recordWeeklyStat(prev, 'special', amount));
       }
+      if (stat === 'super' || stat === 'combo5') {
+        const activeP1 = p1IdRef.current;
+        persistRetentionState((prev) => recordCardCombatStat(prev, activeP1, stat));
+      }
     },
-    [persistEngagementData]
+    [persistEngagementData, persistRetentionState]
   );
 
   const applyQuestReward = useCallback(
@@ -900,6 +967,9 @@ export default function App() {
       setMatchHistory(loadLocalMatchHistory(user.uid));
       setQuestData(loadQuestSave(user.uid));
       setEngagementData(loadEngagementSave(user.uid));
+      const userRet = loadDailyRetentionState(user.uid);
+      setRetentionState(userRet);
+      retentionStateRef.current = userRet;
       const userFx = loadShopEffectsSave(user.uid);
       setFxState(userFx);
       fxStateRef.current = userFx;
@@ -1056,6 +1126,9 @@ export default function App() {
     setMatchHistory(loadLocalMatchHistory(user.uid));
     setQuestData(loadQuestSave(user.uid));
     setEngagementData(loadEngagementSave(user.uid));
+    const userRetG = loadDailyRetentionState(user.uid);
+    setRetentionState(userRetG);
+    retentionStateRef.current = userRetG;
     const userFx = loadShopEffectsSave(user.uid);
     setFxState(userFx);
     fxStateRef.current = userFx;
@@ -1086,6 +1159,9 @@ export default function App() {
     setMatchHistory(loadLocalMatchHistory(user.uid));
     setQuestData(loadQuestSave(user.uid));
     setEngagementData(loadEngagementSave(user.uid));
+    const userRetE = loadDailyRetentionState(user.uid);
+    setRetentionState(userRetE);
+    retentionStateRef.current = userRetE;
     const userFx = loadShopEffectsSave(user.uid);
     setFxState(userFx);
     fxStateRef.current = userFx;
@@ -1192,6 +1268,9 @@ export default function App() {
     setPlayerProfile(createDefaultProfile('guest', 'Guest', null));
     setQuestData(loadQuestSave('guest'));
     setEngagementData(loadEngagementSave('guest'));
+    const guestRet = loadDailyRetentionState('guest');
+    setRetentionState(guestRet);
+    retentionStateRef.current = guestRet;
     const guestFx = loadShopEffectsSave('guest');
     setFxState(guestFx);
     fxStateRef.current = guestFx;
@@ -1429,6 +1508,67 @@ export default function App() {
           soundManager.playUnlockFanfare('gold');
         }
       }
+
+      // Daily Retention: Card Album progress, Weekly Rival Revenge, Friend Daily Challenge
+      const isSoloFight = true;
+      const maxComboThisMatch = engineRef.current?.getP1MaxComboInMatch() ?? 0;
+      const wasRivalMatch = activeRivalMatchRef.current;
+      const activeChal = activeFriendChallengeRef.current;
+      activeRivalMatchRef.current = false;
+      activeFriendChallengeRef.current = null;
+      activeChaosOverrideRef.current = null;
+
+      const curRet = retentionStateRef.current;
+      const shouldRewardRival =
+        wasRivalMatch && localWon && curRet.rivalDefeatedWeekKey !== weekNow;
+      const shouldRewardChallenge =
+        Boolean(activeChal) &&
+        localWon &&
+        maxComboThisMatch >= (activeChal?.comboTarget ?? 99) &&
+        !curRet.completedChallengeCodes.includes(activeChal!.code);
+
+      persistRetentionState((prev) => {
+        let next = recordCardMatchResult(prev, myFighter, localWon);
+        if (isSoloFight && !localWon) {
+          next = { ...next, lastLostToFighterId: oppFighter };
+        }
+        if (shouldRewardRival) {
+          next = { ...next, rivalDefeatedWeekKey: weekNow };
+        }
+        if (shouldRewardChallenge && activeChal) {
+          next = {
+            ...next,
+            completedChallengeCodes: [...next.completedChallengeCodes, activeChal.code].slice(-40),
+            activeChallenge:
+              next.activeChallenge?.code === activeChal.code ? null : next.activeChallenge,
+          };
+        }
+        return next;
+      });
+
+      if (shouldRewardRival) {
+        persistMetaData((prev) => ({ ...prev, coins: prev.coins + RIVAL_REVENGE_COINS }));
+        setQuestData((prev) => {
+          const nextQ: QuestSaveData = { ...prev, totalXp: prev.totalXp + RIVAL_REVENGE_XP };
+          saveQuestSave(uid, nextQ);
+          return nextQ;
+        });
+        const curProg = progressionRef.current;
+        if (!(curProg.unlockedTitles || []).includes(RIVAL_REVENGE_TITLE)) {
+          const nextProg: ProgressionState = {
+            ...curProg,
+            unlockedTitles: [...(curProg.unlockedTitles || []), RIVAL_REVENGE_TITLE],
+          };
+          setProgression(nextProg);
+          persistProgression(nextProg);
+        }
+        soundManager.playUnlockFanfare('diamond');
+      }
+
+      if (shouldRewardChallenge) {
+        persistMetaData((prev) => ({ ...prev, coins: prev.coins + FRIEND_CHALLENGE_BONUS_COINS }));
+        soundManager.playUnlockFanfare('gold');
+      }
       setMatchHistory((prev) => {
         const nextList = [rec, ...prev].slice(0, 60);
         saveLocalMatchHistory(uid, nextList);
@@ -1557,8 +1697,8 @@ export default function App() {
     const startAt = performance.now();
     const minDurationMs = 1350;
 
-    // Portraits are embedded synchronously; warm active pair first, then queue all 11 real 3D GLBs (2 at a time)
-    preloadAllFighterPortraits(YOUTUBER_ROSTER);
+    // Warm active pair's 3D portraits & GLBs FIRST before queuing the rest of the roster
+    preloadAllFighterPortraits(YOUTUBER_ROSTER, [p1Id, p2Id]);
     const glbUrlById: Record<string, string> = {
       sourav_joshi: JOSHU_AVATURN_GLB_URL,
       gamerfleet: FLEETU_AVATURN_GLB_URL,
@@ -1568,9 +1708,12 @@ export default function App() {
       total_gaming: AJJU_AVATURN_GLB_URL,
       mythpat: MYTHU_AVATURN_GLB_URL,
       carryminati: CARRY_AVATURN_GLB_URL,
+      bb_ki_vines: BHUVANU_AVATURN_GLB_URL,
       dhruv_explainer: DHRUVU_AVATURN_GLB_URL,
       ashish_sketch: ASHU_AVATURN_GLB_URL,
+      slayy_duo: ABHYU_AVATURN_GLB_URL,
       samay_chess: SAMAYU_AVATURN_GLB_URL,
+      geeky_tech: FUKRU_AVATURN_GLB_URL,
     };
     let activeGlbsSettled = false;
     const activeUrls = [glbUrlById[p1Id], glbUrlById[p2Id]].filter((u): u is string => Boolean(u));
@@ -1803,6 +1946,12 @@ export default function App() {
       setMatchMode(mode);
       setScreen('match');
       engineRef.current?.setVictoryTauntStyle(getTauntById(metaDataRef.current.equippedTauntId).styleIndex);
+      const weekendChaos = getActiveWeekendChaos();
+      const chaosMod =
+        mode === 'online_2p' || mode === 'training'
+          ? null
+          : activeChaosOverrideRef.current ?? (weekendChaos.isWeekend ? weekendChaos.activeModifier : null);
+      engineRef.current?.setChaosModifier(chaosMod);
       engineRef.current?.startMatch({
         arenaId: overrideArenaId || arenaId,
         p1: getFighterById(fighter1Id),
@@ -2211,6 +2360,7 @@ export default function App() {
             showProfileModal ||
             showShopHub ||
             showFanClubs ||
+            showDailyHub ||
             Boolean(monthlyClubResult) ||
             (ENABLE_SIGN_IN &&
               (showAuthModal || (authReady && !authUser && !authChoiceMade))) ||
@@ -2256,6 +2406,14 @@ export default function App() {
           winStreak={engagementData.currentWinStreak}
           dailyBountyClaimed={
             engagementData.dailyBountyClaimedDate === getDailyRivalBounty().dateKey
+          }
+          onOpenDailyHub={(t) => {
+            setDailyHubTab(t ?? 'streak');
+            setShowDailyHub(true);
+          }}
+          dailyHubBadgeCount={getTotalRetentionBadgeCount(retentionState, ownerAccess)}
+          weekendChaosLabel={
+            getActiveWeekendChaos().isWeekend ? getActiveWeekendChaos().activeModifier.badgeLabel : null
           }
           onOpenTournament={() => setShowTournament(true)}
           onOpenTrophyShelf={() => setShowTrophies(true)}
@@ -2739,6 +2897,127 @@ export default function App() {
             }));
           }}
           onClose={() => setShowFanClubs(false)}
+        />
+      )}
+
+      {showDailyHub && (
+        <DailyRetentionModal
+          initialTab={dailyHubTab}
+          state={retentionState}
+          playerHandle={playerProfile.handle}
+          defaultFighterId={p1Id}
+          defaultArenaId={arenaId}
+          isOwnerAdmin={ownerAccess}
+          onClaimStreak={() => {
+            const todayKey = getTodayQuestDateKey();
+            const status = computeStreakClaimStatus(retentionStateRef.current, todayKey);
+            if (!status.canClaimToday) return;
+            const reward = RETENTION_STREAK_REWARDS[status.nextDay - 1] ?? RETENTION_STREAK_REWARDS[0];
+            persistRetentionState((prev) => ({
+              ...prev,
+              streakDay: status.nextDay,
+              lastClaimDateKey: todayKey,
+              freezeAvailable: status.willUseFreeze ? false : prev.freezeAvailable,
+              freezeUsedNoticeDate: status.willUseFreeze ? todayKey : prev.freezeUsedNoticeDate,
+            }));
+            persistMetaData((prev) => ({ ...prev, coins: prev.coins + reward.coins }));
+            if (reward.xp > 0) {
+              const uid = authUserRef.current?.uid || 'guest';
+              setQuestData((prev) => {
+                const nextQ: QuestSaveData = { ...prev, totalXp: prev.totalXp + reward.xp };
+                saveQuestSave(uid, nextQ);
+                return nextQ;
+              });
+            }
+            if (reward.hitEffectId) {
+              persistFxState((prev) => ({
+                ...prev,
+                ownedHitIds: Array.from(new Set([...prev.ownedHitIds, reward.hitEffectId!])),
+              }));
+            }
+            if (reward.title) {
+              const curProg = progressionRef.current;
+              if (!(curProg.unlockedTitles || []).includes(reward.title)) {
+                const nextProg: ProgressionState = {
+                  ...curProg,
+                  unlockedTitles: [...(curProg.unlockedTitles || []), reward.title],
+                };
+                setProgression(nextProg);
+                persistProgression(nextProg);
+              }
+            }
+          }}
+          onStartRivalRevenge={(rivalId) => {
+            setShowDailyHub(false);
+            activeRivalMatchRef.current = true;
+            activeFriendChallengeRef.current = null;
+            activeChaosOverrideRef.current = null;
+            const pick =
+              p1IdRef.current === rivalId
+                ? (YOUTUBER_ROSTER.find((f) => f.id !== rivalId)?.id || 'sourav_joshi')
+                : p1IdRef.current;
+            setP1Id(pick);
+            setP2Id(rivalId);
+            launchMatch(pick, rivalId, 'versus_ai', 'hard', true, 1.18, 'mumbai_rooftop');
+          }}
+          onStartChaosMatch={(modifier) => {
+            setShowDailyHub(false);
+            activeRivalMatchRef.current = false;
+            activeFriendChallengeRef.current = null;
+            activeChaosOverrideRef.current = modifier;
+            launchMatch(p1IdRef.current, p2Id, 'versus_ai', difficulty, false, undefined, arenaId);
+          }}
+          onClaimCardTier={(fighterId: FighterId, tier: CardTier) => {
+            const coins = CARD_TIER_REWARDS[tier];
+            let granted = false;
+            persistRetentionState((prev) => {
+              const cur = prev.cards[fighterId] ?? {
+                wins: 0,
+                matches: 0,
+                supers: 0,
+                maxCombo5: 0,
+                claimedTiers: [],
+              };
+              if (cur.claimedTiers.includes(tier)) return prev;
+              granted = true;
+              return {
+                ...prev,
+                cards: {
+                  ...prev.cards,
+                  [fighterId]: {
+                    ...cur,
+                    claimedTiers: [...cur.claimedTiers, tier],
+                  },
+                },
+              };
+            });
+            if (granted) {
+              persistMetaData((prev) => ({ ...prev, coins: prev.coins + coins }));
+            }
+          }}
+          onStartFriendChallenge={(challenge) => {
+            setShowDailyHub(false);
+            persistRetentionState((prev) => ({ ...prev, activeChallenge: challenge }));
+            activeFriendChallengeRef.current = challenge;
+            activeRivalMatchRef.current = false;
+            activeChaosOverrideRef.current = null;
+            const pick =
+              p1IdRef.current === challenge.fighterId
+                ? (YOUTUBER_ROSTER.find((f) => f.id !== challenge.fighterId)?.id || 'sourav_joshi')
+                : p1IdRef.current;
+            setP1Id(pick);
+            setP2Id(challenge.fighterId);
+            launchMatch(
+              pick,
+              challenge.fighterId,
+              'versus_ai',
+              'medium',
+              false,
+              undefined,
+              challenge.arenaId
+            );
+          }}
+          onClose={() => setShowDailyHub(false)}
         />
       )}
 

@@ -6,6 +6,7 @@ import {
   Crown,
   Flame,
   Gamepad2,
+  Gift,
   Globe,
   Info,
   ListChecks,
@@ -65,6 +66,9 @@ interface TitleScreenProps {
   onOpenMonthlyWinner?: () => void;
   winStreak?: number;
   dailyBountyClaimed?: boolean;
+  onOpenDailyHub?: (tab?: 'streak' | 'rival' | 'cards' | 'challenge') => void;
+  dailyHubBadgeCount?: number;
+  weekendChaosLabel?: string | null;
 }
 
 export function TitleScreen({
@@ -101,6 +105,9 @@ export function TitleScreen({
   onOpenMonthlyWinner,
   winStreak = 0,
   dailyBountyClaimed = false,
+  onOpenDailyHub,
+  dailyHubBadgeCount = 0,
+  weekendChaosLabel = null,
 }: TitleScreenProps) {
   const profileFighter = getFighterById(profileAvatarId);
   const profileAvatarUrl = useFighterPortraitUrl(profileFighter);
@@ -416,10 +423,20 @@ export function TitleScreen({
           >
             {happyHour.active ? '2x Happy Hour LIVE' : `Happy Hour · ${happyHour.countdownLabel}`}
           </button>
-          {weekendBoost.active && (
-            <span className="rounded-md border border-purple-300/70 bg-purple-950/75 px-2 py-0.5 text-purple-200">
-              Weekend 1.5x RP LIVE
-            </span>
+          {(weekendBoost.active || weekendChaosLabel) && (
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.unlock();
+                soundManager.playUiSelect();
+                onOpenDailyHub?.('streak');
+              }}
+              className="rounded-md border border-purple-300/70 bg-purple-950/75 px-2 py-0.5 text-purple-200 hover:bg-purple-900/75 cursor-pointer"
+            >
+              {weekendChaosLabel
+                ? `Weekend Chaos: ${weekendChaosLabel}`
+                : 'Weekend 1.5x RP LIVE'}
+            </button>
           )}
           <button
             type="button"
@@ -482,6 +499,25 @@ export function TitleScreen({
             <ListChecks className="h-3.5 w-3.5 text-amber-300" />
             Daily Quests
           </button>
+          {onOpenDailyHub && (
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.unlock();
+                soundManager.playUiSelect();
+                onOpenDailyHub('streak');
+              }}
+              className="flex items-center gap-1.5 rounded-lg border border-fuchsia-300/60 bg-black/55 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide text-fuchsia-100 hover:bg-fuchsia-500/20 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Gift className="h-3.5 w-3.5 text-fuchsia-300" />
+              <span>Daily Hub</span>
+              {dailyHubBadgeCount > 0 && (
+                <span className="rounded-full bg-rose-600 px-1.5 py-0.2 text-[10px] font-black text-white leading-tight">
+                  {dailyHubBadgeCount}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

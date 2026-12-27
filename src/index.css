@@ -59,3 +59,95 @@ input[type="range"].clash-range::-moz-range-thumb {
   border: 2px solid #0b0d13;
   cursor: pointer;
 }
+
+@keyframes arcadeBannerSlam {
+  0% {
+    opacity: 0;
+    transform: scale(1.9) skewX(-8deg);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(0.95) skewX(-8deg);
+  }
+  50% {
+    transform: scale(1.04) skewX(-8deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) skewX(-8deg);
+  }
+}
+
+@keyframes floatingCalloutRise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.65);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -4px) scale(1.16);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -26px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -48px) scale(0.92);
+  }
+}
+
+@keyframes comboPopIn {
+  0% {
+    transform: scale(1.55) skewX(-10deg);
+  }
+  55% {
+    transform: scale(0.94) skewX(-10deg);
+  }
+  100% {
+    transform: scale(1) skewX(-10deg);
+  }
+}
+
+@keyframes superComicSlide {
+  0% {
+    opacity: 0;
+    transform: translateY(-28px) scale(1.22) skewX(-10deg);
+  }
+  25% {
+    opacity: 1;
+    transform: translateY(0) scale(0.98) skewX(-10deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) skewX(-10deg);
+  }
+}
+
+.animate-arcade-banner {
+  animation: arcadeBannerSlam 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-floating-callout {
+  animation: floatingCalloutRise 0.92s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-combo-pop {
+  animation: comboPopIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-super-comic {
+  animation: superComicSlide 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.comic-text-stroke {
+  -webkit-text-stroke: 2px #090c14;
+  paint-order: stroke fill;
+  text-shadow: 0 5px 0 #090c14, 0 10px 24px rgba(0, 0, 0, 0.78);
+}
+
+.comic-text-stroke-lg {
+  -webkit-text-stroke: 3.5px #090c14;
+  paint-order: stroke fill;
+  text-shadow: 0 7px 0 #090c14, 0 16px 34px rgba(0, 0, 0, 0.85);
+}

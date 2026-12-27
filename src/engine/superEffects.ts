@@ -101,6 +101,28 @@ export class SuperEffectsManager {
     };
   }
 
+  public getSuperBannerTitle(fighterId: FighterId): string {
+    const map: Record<FighterId, string> = {
+      sourav_joshi: 'DRONE SWARM!',
+      gamerfleet: 'BEDWARS DROP!',
+      scout_sniper: 'M416 SPRAY!',
+      triggered_insaan: 'CRINGE WAVE!',
+      techno_gamerz: 'SUPERCAR RAMPAGE!',
+      total_gaming: 'BOOYAH BEAM!',
+      mythpat: 'SHADOW CLONE!',
+      carryminati: 'ROAST TSUNAMI!',
+      dhruv_explainer: 'FACT CHECK LASER!',
+      bb_ki_vines: 'MULTI-ROLE BLITZ!',
+      ashish_sketch: 'BIJLI THUNDER!',
+      round2_squad: 'PLOT TWIST!',
+      mortal_clutch: '1v4 CLUTCH!',
+      slayy_duo: 'MEME RAIN!',
+      samay_chess: 'GIANT ROOK!',
+      geeky_tech: '24-HR MYSTERY BOX!',
+    };
+    return map[fighterId] || 'SHAKTI SUPER!';
+  }
+
   public extendActiveDuration(newDuration: number): void {
     const latest = this.activeEffects[this.activeEffects.length - 1];
     if (latest) {
@@ -205,6 +227,57 @@ export class SuperEffectsManager {
           inner.scale.setScalar(0.45 + ease * 1.55);
           (outer.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.96 * (1 - p));
           (inner.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.98 * (1 - p));
+        },
+      ],
+    };
+
+    this.scene.add(group);
+    this.activeEffects.push(fxRef);
+  }
+
+  public spawnBlockShield(x: number, y = 1.15, dirX = 1, duration = 0.28): void {
+    const group = new THREE.Group();
+    const shieldRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.62, 6),
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.94,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const shieldCore = new THREE.Mesh(
+      new THREE.CircleGeometry(0.46, 6),
+      new THREE.MeshBasicMaterial({
+        color: '#bae6fd',
+        transparent: true,
+        opacity: 0.36,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    shieldRing.position.set(x + dirX * 0.36, y, 0.28);
+    shieldCore.position.set(x + dirX * 0.36, y, 0.26);
+    shieldRing.rotation.y = dirX * 0.55;
+    shieldCore.rotation.y = dirX * 0.55;
+    group.add(shieldCore, shieldRing);
+
+    const fxRef: ActiveSuperVfx = {
+      group,
+      elapsed: 0,
+      duration,
+      updaters: [
+        (t) => {
+          const p = Math.min(1, t / duration);
+          const ease = 1 - Math.pow(1 - p, 2.6);
+          const s = 0.68 + ease * 1.15;
+          shieldRing.scale.setScalar(s);
+          shieldCore.scale.setScalar(s * 0.96);
+          (shieldRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.94 * (1 - p));
+          (shieldCore.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.36 * (1 - p));
         },
       ],
     };

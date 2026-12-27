@@ -478,14 +478,14 @@ service cloud.firestore {
       }
     }
 
-    // Public weekly Creator Fan Club war scoreboard (zero PII); verified signed-in users can add 1..50 points per win
+    // Public weekly Creator Fan Club war scoreboard (zero PII); verified signed-in users can add 1..100 points per win
     match /creator_wars/{clubId} {
       allow get: if isValidId(clubId);
       allow list: if true;
       allow create: if isValidId(clubId) &&
         isSignedIn() &&
         isValidCreatorWarClub(incoming(), clubId) &&
-        incoming().points >= 1 && incoming().points <= 50 &&
+        incoming().points >= 1 && incoming().points <= 100 &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(clubId) &&
         isSignedIn() &&
@@ -496,10 +496,10 @@ service cloud.firestore {
         (
           (incoming().weekKey == existing().weekKey &&
             incoming().points >= existing().points &&
-            incoming().points <= existing().points + 50 &&
+            incoming().points <= existing().points + 100 &&
             !incoming().diff(existing()).affectedKeys().hasAny(['prevPeriodKey', 'prevPoints'])) ||
           (incoming().weekKey != existing().weekKey &&
-            incoming().points >= 1 && incoming().points <= 50 &&
+            incoming().points >= 1 && incoming().points <= 100 &&
             incoming().prevPeriodKey == existing().weekKey &&
             incoming().prevPoints == existing().points)
         );

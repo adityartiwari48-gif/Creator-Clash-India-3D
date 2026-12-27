@@ -43,13 +43,12 @@ function RosterSquareTile({
   onClick: () => void;
 }) {
   const portraitUrl = useFighterPortraitUrl(fighter);
-  const rawPhotoUrl = fighter.hudPortrait?.imageUrl ?? fighter.realFaceCrop?.imageUrl;
 
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`group relative aspect-square w-full overflow-hidden rounded-lg border-2 bg-[#161820] text-left transition-transform duration-150 hover:scale-[1.03] active:scale-[0.98] cursor-pointer ${
+      className={`group relative aspect-square w-full overflow-hidden rounded-xl border-2 bg-[#161820] text-left transition-transform duration-150 hover:scale-[1.03] active:scale-[0.98] cursor-pointer ${
         isP1 && isP2
           ? 'border-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
           : isP1
@@ -64,11 +63,6 @@ function RosterSquareTile({
         src={portraitUrl}
         alt={fighter.name}
         referrerPolicy="no-referrer"
-        onError={(e) => {
-          if (rawPhotoUrl && e.currentTarget.src !== new URL(rawPhotoUrl, window.location.href).href) {
-            e.currentTarget.src = rawPhotoUrl;
-          }
-        }}
         className="h-full w-full object-cover object-top transition-transform duration-200 group-hover:scale-105"
       />
 
@@ -601,7 +595,7 @@ export function CharacterSelectScreen({
             )}
           </div>
 
-          {/* Bottom 3 Arcade Action Buttons matching reference: FIND MATCH | PLAY WITH A FRIEND | FIGHT! */}
+          {/* Bottom 3 Arcade Action Buttons */}
           <div className="mt-3 [@media(max-height:540px)]:mt-1.5 grid grid-cols-3 gap-2 [@media(max-height:540px)]:gap-1.5">
             <button
               type="button"
@@ -699,12 +693,6 @@ export function CharacterSelectScreen({
                 src={p1PortraitUrl}
                 alt={p1.name}
                 referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const fallback = p1.hudPortrait?.imageUrl ?? p1.realFaceCrop?.imageUrl;
-                  if (fallback && e.currentTarget.src !== new URL(fallback, window.location.href).href) {
-                    e.currentTarget.src = fallback;
-                  }
-                }}
                 className="h-full w-full object-cover object-top"
               />
             </div>
@@ -762,12 +750,6 @@ export function CharacterSelectScreen({
                 src={p2PortraitUrl}
                 alt={p2.name}
                 referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const fallback = p2.hudPortrait?.imageUrl ?? p2.realFaceCrop?.imageUrl;
-                  if (fallback && e.currentTarget.src !== new URL(fallback, window.location.href).href) {
-                    e.currentTarget.src = fallback;
-                  }
-                }}
                 className="h-full w-full object-cover object-top"
               />
             </div>
