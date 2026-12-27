@@ -30,6 +30,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAuthenticatedOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
     function isBoundedStringList(val, maxItems) {
       return val is list &&
         val.size() <= maxItems &&
@@ -563,16 +567,16 @@ service cloud.firestore {
       allow delete: if isValidId(pairId) && isSignedIn() && (request.auth.uid in existing().participants || isAdmin());
     }
 
-    // Public non-PII leaderboard profiles (zero email/photoURL); only profile owner may write
+    // Public non-PII leaderboard profiles (zero email/photoURL); any signed-in profile owner (including new accounts) may write
     match /leaderboard/{userId} {
       allow get: if isValidId(userId);
       allow list: if true;
       allow create: if isValidId(userId) &&
-        isOwner(userId) &&
+        isAuthenticatedOwner(userId) &&
         isValidLeaderboardEntry(incoming(), userId) &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(userId) &&
-        isOwner(userId) &&
+        isAuthenticatedOwner(userId) &&
         isValidLeaderboardEntry(incoming(), userId) &&
         incoming().uid == existing().uid &&
         incoming().updatedAt == request.time &&
@@ -590,7 +594,7 @@ service cloud.firestore {
           'favFighterCount',
           'updatedAt'
         ]);
-      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) && (isAuthenticatedOwner(userId) || isAdmin());
     }
 
     // Per-user game ratings (document ID must strictly match request.auth.uid); verified owner admin may read/list

@@ -201,8 +201,18 @@ export function WelcomeAuthModal({
         await onSignInEmail(trimmedEmail, password);
       }
     } catch (err) {
-      const info = getAuthErrorInfo(err);
-      setErrorMsg(info.message);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+      if (emailMode === 'signup' && `${code} ${rawMsg}`.includes('email-already-in-use')) {
+        setEmailMode('signin');
+        setErrorMsg('An account already exists with this email. Enter your password to Sign In.');
+      } else {
+        const info = getAuthErrorInfo(err);
+        setErrorMsg(info.message);
+      }
     } finally {
       setBusy(false);
     }
@@ -407,7 +417,7 @@ export function WelcomeAuthModal({
 
               {emailMode === 'signup' ? (
                 <p className="text-center text-[11px] leading-snug text-slate-300">
-                  We&apos;ll send a verification link to your email for cloud saves &amp; leaderboard.
+                  You&apos;ll appear on the leaderboard right away. We&apos;ll also send a verification link for full cloud saves.
                 </p>
               ) : (
                 <button

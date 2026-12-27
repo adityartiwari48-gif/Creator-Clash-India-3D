@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Loader2,
+  LogOut,
   MoreVertical,
   Pencil,
   RefreshCw,
@@ -531,17 +532,32 @@ export function ProfileModal({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundManager.playUiSelect();
-                    setEditing((e) => !e);
-                  }}
-                  className="font-display flex items-center gap-1.5 rounded-xl border border-[#b88d4b]/60 bg-[#251a10] px-4 py-2 text-xs sm:text-sm font-black uppercase tracking-wider text-amber-100 hover:bg-[#352516] cursor-pointer"
-                >
-                  <Pencil className="h-3.5 w-3.5 text-amber-300" />
-                  <span>{editing ? 'CANCEL' : 'EDIT'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundManager.playUiSelect();
+                      setEditing((e) => !e);
+                    }}
+                    className="font-display flex items-center gap-1.5 rounded-xl border border-[#b88d4b]/60 bg-[#251a10] px-4 py-2 text-xs sm:text-sm font-black uppercase tracking-wider text-amber-100 hover:bg-[#352516] cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-amber-300" />
+                    <span>{editing ? 'CANCEL' : 'EDIT'}</span>
+                  </button>
+                  {isSignedIn && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundManager.playUiSelect();
+                        onSignOut();
+                      }}
+                      className="font-display flex items-center gap-1.5 rounded-xl border border-rose-500/55 bg-rose-950/50 px-4 py-2 text-xs sm:text-sm font-black uppercase tracking-wider text-rose-100 hover:bg-rose-900/70 hover:border-rose-400 cursor-pointer"
+                    >
+                      <LogOut className="h-3.5 w-3.5 text-rose-300" />
+                      <span>LOG OUT</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Inline Edit Drawer */}
@@ -881,18 +897,6 @@ export function ProfileModal({
                 </div>
               )}
 
-              {isSignedIn && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundManager.playUiSelect();
-                    onSignOut();
-                  }}
-                  className="font-display rounded-xl border border-[#b88d4b]/60 bg-[#23180f] px-5 py-2 text-xs sm:text-sm font-black uppercase tracking-wider text-amber-100 hover:bg-rose-950/60 hover:border-rose-400/60 hover:text-rose-100 cursor-pointer"
-                >
-                  SIGN OUT
-                </button>
-              )}
             </div>
           )}
 

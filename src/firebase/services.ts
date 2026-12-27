@@ -583,7 +583,6 @@ export async function upsertLeaderboardProfile(
   user: User,
   profile: PlayerProfileData
 ): Promise<void> {
-  if (!user.emailVerified) return;
   const path = `leaderboard/${user.uid}`;
   const ref = doc(db, 'leaderboard', user.uid);
   const safeHandle = sanitizeSafeHandle(profile.handle, user.displayName, user.email);

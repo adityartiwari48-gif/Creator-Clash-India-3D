@@ -978,6 +978,33 @@ export default function App() {
       setMetaData(localMeta);
       metaDataRef.current = localMeta;
       engineRef.current?.setVictoryTauntStyle(getTauntById(localMeta.equippedTauntId).styleIndex);
+      void loadPlayerLeaderboardProfile(user).then((remote) => {
+        if (disposed) return;
+        if (remote) {
+          const mergedProfile: PlayerProfileData = {
+            ...localProf,
+            ...remote,
+            uid: user.uid,
+            handle: remote.handle || localProf.handle,
+            rp: Math.max(localProf.rp, remote.rp ?? localProf.rp),
+            bestRp: Math.max(localProf.bestRp, remote.bestRp ?? localProf.bestRp),
+            wins: Math.max(localProf.wins, remote.wins ?? localProf.wins),
+            losses: Math.max(localProf.losses, remote.losses ?? localProf.losses),
+            played: Math.max(localProf.played, remote.played ?? localProf.played),
+            won: Math.max(localProf.won, remote.won ?? localProf.won),
+            bestStreak: Math.max(localProf.bestStreak, remote.bestStreak ?? localProf.bestStreak),
+          };
+          setPlayerProfile(mergedProfile);
+          playerProfileRef.current = mergedProfile;
+          saveLocalPlayerProfile(mergedProfile);
+        } else {
+          void upsertLeaderboardProfile(user, localProf).catch(() => {
+            // non-fatal
+          });
+        }
+      }).catch(() => {
+        // non-fatal
+      });
       if (user.emailVerified) {
         void loadCloudMetaSave(user).then((remoteMeta) => {
           if (disposed) return;
@@ -1027,33 +1054,6 @@ export default function App() {
           .catch(() => {
             // logged cleanly
           });
-        void loadPlayerLeaderboardProfile(user).then((remote) => {
-          if (disposed) return;
-          if (remote) {
-            const mergedProfile: PlayerProfileData = {
-              ...localProf,
-              ...remote,
-              uid: user.uid,
-              handle: remote.handle || localProf.handle,
-              rp: Math.max(localProf.rp, remote.rp ?? localProf.rp),
-              bestRp: Math.max(localProf.bestRp, remote.bestRp ?? localProf.bestRp),
-              wins: Math.max(localProf.wins, remote.wins ?? localProf.wins),
-              losses: Math.max(localProf.losses, remote.losses ?? localProf.losses),
-              played: Math.max(localProf.played, remote.played ?? localProf.played),
-              won: Math.max(localProf.won, remote.won ?? localProf.won),
-              bestStreak: Math.max(localProf.bestStreak, remote.bestStreak ?? localProf.bestStreak),
-            };
-            setPlayerProfile(mergedProfile);
-            playerProfileRef.current = mergedProfile;
-            saveLocalPlayerProfile(mergedProfile);
-          } else {
-            void upsertLeaderboardProfile(user, localProf).catch(() => {
-              // non-fatal
-            });
-          }
-        }).catch(() => {
-          // non-fatal
-        });
         void fetchCloudMatchHistory(user, 40)
           .then((cloudHist) => {
             if (disposed) return;
@@ -1291,7 +1291,7 @@ export default function App() {
       setPlayerProfile(updated);
       saveLocalPlayerProfile(updated);
       const activeUser = authUserRef.current;
-      if (activeUser && activeUser.emailVerified) {
+      if (activeUser) {
         await upsertLeaderboardProfile(activeUser, updated).catch(() => {
           // ignore if offline
         });
@@ -1575,13 +1575,15 @@ export default function App() {
         return nextList;
       });
       const activeUser = authUserRef.current;
-      if (activeUser && activeUser.emailVerified) {
+      if (activeUser) {
         void upsertLeaderboardProfile(activeUser, nextProfile).catch(() => {
           // non-fatal
         });
-        void saveCloudMatchRecord(activeUser, rec).catch(() => {
-          // non-fatal
-        });
+        if (activeUser.emailVerified) {
+          void saveCloudMatchRecord(activeUser, rec).catch(() => {
+            // non-fatal
+          });
+        }
       }
     }
 
@@ -2666,7 +2668,7 @@ export default function App() {
         <ProfileModal
           profile={playerProfile}
           history={matchHistory}
-          isSignedIn={Boolean(authUser && authUser.emailVerified)}
+          isSignedIn={Boolean(authUser)}
           currentUid={authUser?.uid ?? null}
           friendRequests={friendRequests}
           friendsPresence={friendsPresence}
