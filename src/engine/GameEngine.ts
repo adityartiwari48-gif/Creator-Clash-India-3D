@@ -1089,7 +1089,7 @@ export class GameEngine {
       return true;
     }
 
-    // In range: Lock BOTH fighters into the synchronized 3-Phase Patki Body Slam (bypasses block!)
+    // In range: Lock BOTH fighters into the synchronized 3-Patki Triple Slam (bypasses block!)
     const bannerName = this.patkiBannerToggle % 2 === 0 ? 'DHOBI PATKI!' : 'ZAMEEN PATKI!';
     this.patkiBannerToggle += 1;
     actor.lungeRemaining = 0;
@@ -1097,10 +1097,10 @@ export class GameEngine {
     opponent.isBackBlocking = false;
     opponent.action = 'grabbed';
     opponent.actionTimer = 0;
-    opponent.actionDuration = 1.05;
+    opponent.actionDuration = 2.4;
     actor.action = 'grab';
     actor.actionTimer = 0;
-    actor.actionDuration = 1.05;
+    actor.actionDuration = 2.4;
     actor.hasHitThisSwing = true;
     actor.body.velocity.set(0, 0, 0);
     opponent.body.velocity.set(0, 0, 0);
@@ -1348,25 +1348,7 @@ export class GameEngine {
       return;
     }
 
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    // Chord detection: Pressing Punch + Kick together (within 95ms) triggers the Patki Body Slam throw!
-    if (btn === 'punch') {
-      actor.lastPunchPressAt = nowMs;
-      if (nowMs - actor.lastKickPressAt <= 95 && actor.body.position.y <= 0.34) {
-        actor.lastPunchPressAt = 0;
-        actor.lastKickPressAt = 0;
-        this.tryExecutePatkiGrab(idx);
-        return;
-      }
-    } else if (btn === 'kick') {
-      actor.lastKickPressAt = nowMs;
-      if (nowMs - actor.lastPunchPressAt <= 95 && actor.body.position.y <= 0.34) {
-        actor.lastPunchPressAt = 0;
-        actor.lastKickPressAt = 0;
-        this.tryExecutePatkiGrab(idx);
-        return;
-      }
-    } else if (btn === 'grab') {
+    if (btn === 'grab') {
       this.tryExecutePatkiGrab(idx);
       return;
     }
@@ -1505,16 +1487,6 @@ export class GameEngine {
       } else if (isForward && isGroundedNow) {
         actor.body.velocity.y = Math.max(actor.body.velocity.y, 3.4);
       }
-    } else if (btn === 'grab') {
-      if (['punch1', 'punch2', 'punch3'].includes(actor.action)) return;
-      actor.isCrouchAttack = false;
-      actor.action = 'grab';
-      actor.actionTimer = 0;
-      actor.actionDuration = 0.46;
-      actor.hasHitThisSwing = false;
-      actor.hasPlayedWhiff = false;
-      actor.lungeRemaining = 0.42;
-      actor.lungeDir = lungeDir;
     }
   }
 
@@ -2414,36 +2386,48 @@ export class GameEngine {
     attacker.body.position.set(seq.anchorX, 0.02, 0);
     attacker.body.velocity.set(0, 0, 0);
 
-    // 3-Phase Cinematic Patki Body Slam:
-    // Phase 1 (0.00 - 0.35s): Grab & Lift overhead while rotating smoothly
-    // Phase 2 (0.35 - 0.60s): Violent slam straight down onto arena floor (y = 0) flat on back
-    // Phase 3 (0.60 - 1.00s): Ground impact (22 HP, bass boom, dust ring, comic banner) + bounce
+    // 3-PATKI Triple Slam Combo (3 x 0.78s = 2.34s total):
+    // Each slam lifts overhead (0.00-0.28s), slams violently flat on back (0.28-0.48s),
+    // and bounces on the mat (0.48-0.78s) before whipping right back up for the next slam.
+    const SLAM_COUNT = 3;
+    const SLAM_DUR = 0.78;
+    const TOTAL_DUR = SLAM_COUNT * SLAM_DUR;
+    const slamIndex = Math.min(SLAM_COUNT - 1, Math.floor(t / SLAM_DUR));
+    const localT = t - slamIndex * SLAM_DUR;
+    const isFinalSlam = slamIndex === SLAM_COUNT - 1;
+    // Slight left/right alternation feel while keeping attacker locked squarely in anchor
     let dxOff = d * 0.72;
     let yPos = 0.04;
     let flipZ = 0;
     let grabElev = 0.45;
 
-    if (t < 0.35) {
-      // Phase 1: Grab & Lift high overhead (0.35s)
-      const p = t / 0.35;
+    if (localT < 0.28) {
+      // Phase 1: Lift overhead
+      const p = localT / 0.28;
       const easeOut = 1 - Math.pow(1 - p, 2.2);
-      dxOff = THREE.MathUtils.lerp(d * 0.74, 0, easeOut);
-      yPos = THREE.MathUtils.lerp(0.06, 2.42, easeOut);
-      flipZ = THREE.MathUtils.lerp(0, d * Math.PI * 0.96, easeOut);
-      grabElev = THREE.MathUtils.lerp(0.42, 1.0, easeOut);
-    } else if (t < 0.6) {
-      // Phase 2: Slam forcefully down onto arena floor flat on their back (0.25s)
-      const p = (t - 0.35) / 0.25;
+      const startDx = slamIndex === 0 ? d * 0.74 : -d * 1.18;
+      dxOff = THREE.MathUtils.lerp(startDx, 0, easeOut);
+      yPos = THREE.MathUtils.lerp(0.08, isFinalSlam ? 2.55 : 2.28, easeOut);
+      flipZ = THREE.MathUtils.lerp(
+        slamIndex === 0 ? 0 : d * Math.PI * 0.5,
+        d * Math.PI * 0.96,
+        easeOut
+      );
+      grabElev = THREE.MathUtils.lerp(slamIndex === 0 ? 0.42 : 0.08, 1.0, easeOut);
+    } else if (localT < 0.48) {
+      // Phase 2: Violent slam down onto arena floor flat on their back
+      const p = (localT - 0.28) / 0.2;
       const slamCurve = p * p;
       dxOff = THREE.MathUtils.lerp(0, -d * 1.18, p);
-      yPos = THREE.MathUtils.lerp(2.42, 0.08, slamCurve);
+      yPos = THREE.MathUtils.lerp(isFinalSlam ? 2.55 : 2.28, 0.08, slamCurve);
       flipZ = THREE.MathUtils.lerp(d * Math.PI * 0.96, d * Math.PI * 0.5, p);
       grabElev = THREE.MathUtils.lerp(1.0, 0.0, slamCurve);
     } else {
-      // Phase 3: Impact bounce & settle flat on back (0.40s)
-      const p = Math.min(1, (t - 0.6) / 0.4);
-      dxOff = THREE.MathUtils.lerp(-d * 1.18, -d * 1.28, p);
-      const bounce = p < 0.62 ? Math.sin((p / 0.62) * Math.PI) * 0.38 : 0;
+      // Phase 3: Impact bounce & settle flat on back (or hold briefly before next lift)
+      const p = Math.min(1, (localT - 0.48) / (SLAM_DUR - 0.48));
+      dxOff = THREE.MathUtils.lerp(-d * 1.18, isFinalSlam ? -d * 1.28 : -d * 1.18, p);
+      const bounceHeight = isFinalSlam ? 0.38 : 0.28;
+      const bounce = p < 0.62 ? Math.sin((p / 0.62) * Math.PI) * bounceHeight : 0;
       yPos = 0.08 + bounce;
       flipZ = d * Math.PI * 0.5;
       grabElev = 0.0;
@@ -2458,11 +2442,14 @@ export class GameEngine {
     attacker.facingYaw =
       Math.abs(dxOff) > 0.14 ? (dxOff >= 0 ? Math.PI / 2 : -Math.PI / 2) : attacker.facingYaw;
 
-    // Trigger heavy impact right at Phase 2 -> Phase 3 transition (t = 0.60s)
-    if (seq.step === 0 && t >= 0.6) {
-      seq.step = 1;
+    // Trigger each of the 3 patki impacts right as the defender slams flat on the mat
+    const nextImpactTime = seq.step * SLAM_DUR + 0.48;
+    if (seq.step < SLAM_COUNT && t >= nextImpactTime) {
+      const hitNum = seq.step + 1;
+      seq.step = hitNum;
       const isTraining = this.matchMode === 'training';
-      const patkiDmg = 22;
+      const isLastHit = hitNum === SLAM_COUNT;
+      const patkiDmg = isLastHit ? 12 : 10;
       defender.health = isTraining
         ? Math.max(1, defender.health - patkiDmg)
         : Math.max(0, defender.health - patkiDmg);
@@ -2474,42 +2461,56 @@ export class GameEngine {
         this.p1MaxComboInMatch = attacker.combo;
       }
       if (isTraining) {
-        attacker.superMeter = Math.min(100, attacker.superMeter + 16);
+        attacker.superMeter = Math.min(100, attacker.superMeter + (isLastHit ? 8 : 5));
       } else {
-        this.awardCombatShakti(attacker, seq.attackerIdx === this.localPlayerIndex, 12);
-        this.awardCombatShakti(defender, seq.defenderIdx === this.localPlayerIndex, 5);
+        this.awardCombatShakti(attacker, seq.attackerIdx === this.localPlayerIndex, isLastHit ? 6 : 4);
+        this.awardCombatShakti(defender, seq.defenderIdx === this.localPlayerIndex, 2);
       }
-      defender.hitFlashTimer = 0.28;
+      defender.hitFlashTimer = isLastHit ? 0.28 : 0.18;
 
       const impactPos = new THREE.Vector3(defender.body.position.x, 0.16, 0);
       soundEngine.playPatkiSlam();
-      triggerHaptic('knockdown');
-      this.hitstopTimer = 0.09;
-      this.cameraShake = 0.88;
-      this.cameraFovPunch = Math.max(this.cameraFovPunch, 3.2);
-      this.exposurePulse = Math.max(this.exposurePulse, 0.22);
+      triggerHaptic(isLastHit ? 'knockdown' : 'heavy');
+      this.hitstopTimer = isLastHit ? 0.09 : 0.055;
+      this.cameraShake = isLastHit ? 0.94 : 0.56 + hitNum * 0.12;
+      this.cameraFovPunch = Math.max(this.cameraFovPunch, isLastHit ? 3.6 : 2.0);
+      this.exposurePulse = Math.max(this.exposurePulse, isLastHit ? 0.24 : 0.12);
 
-      // Spawn crisp 3D ring of dust particles on floor + golden shockwave
-      this.physics.spawnDustRing(new THREE.Vector3(impactPos.x, 0, 0), 26, 0.34, 5.8);
-      this.superVfx.spawnGroundShockwave(impactPos.x, '#facc15', 4.1, 0.58);
+      // Crisp 3D floor dust ring + shockwave scaled up for the 3rd finisher slam
+      this.physics.spawnDustRing(
+        new THREE.Vector3(impactPos.x, 0, 0),
+        isLastHit ? 26 : 16,
+        0.34,
+        isLastHit ? 5.8 : 4.2
+      );
+      this.superVfx.spawnGroundShockwave(
+        impactPos.x,
+        isLastHit ? '#facc15' : '#fb923c',
+        isLastHit ? 4.2 : 2.9,
+        isLastHit ? 0.58 : 0.44
+      );
       if (seq.attackerIdx === this.localPlayerIndex && this.p1HitEffect) {
         this.physics.spawnCustomHitEffect(
           impactPos,
           this.p1HitEffect.colors,
-          24 + this.p1HitEffect.sparkCountBonus,
+          (isLastHit ? 24 : 14) + this.p1HitEffect.sparkCountBonus,
           this.p1HitEffect.ringColor,
           this.p1HitEffect.scaleBoost,
           -d
         );
       } else {
-        this.physics.spawnHitSparks(impactPos, true, 24);
+        this.physics.spawnHitSparks(impactPos, true, isLastHit ? 24 : 14);
       }
 
-      // Bold comic text banner right above the fighter ("DHOBI PATKI!" or "ZAMEEN PATKI!")
-      this.pushCallout(seq.bannerName, '#facc15');
-      this.pushFloatingCallout(seq.bannerName, '#facc15', 'patki', impactPos.x, 2.25);
-      this.liveTicker = `${seq.bannerName} ${attacker.config.name} body-slams ${defender.config.name} for 22 DMG!`;
-      this.trollComment = `@SansadFans: ${seq.bannerName}!! UTHA KE ZAMEEN PE PATAK DIYA!!`;
+      const slamLabel = isLastHit ? `TRIPLE ${seq.bannerName}` : `PATKI ${hitNum}!`;
+      this.pushCallout(slamLabel, isLastHit ? '#facc15' : '#fb923c');
+      this.pushFloatingCallout(slamLabel, isLastHit ? '#facc15' : '#fb923c', 'patki', impactPos.x, 2.25);
+      this.liveTicker = isLastHit
+        ? `${seq.bannerName} ${attacker.config.name} completes a 3-PATKI SLAM on ${defender.config.name} for 32 DMG!`
+        : `PATKI ${hitNum}/3! ${attacker.config.name} slams ${defender.config.name} for ${patkiDmg} DMG!`;
+      this.trollComment = isLastHit
+        ? `@SansadFans: TEEN BAAR ZAMEEN PE PATAK DIYA!!`
+        : `@SansadFans: ${hitNum}x PATKI!! RUK NHI RHA!!`;
 
       if (!isTraining && defender.health <= 0) {
         this.triggerGrabLethalKo(seq.attackerIdx, seq.defenderIdx, impactPos, -d, 'slam');
@@ -2518,8 +2519,8 @@ export class GameEngine {
       this.emitHudSnapshot();
     }
 
-    // End sequence after 1.00s: thrown fighter stays knocked down on ground for 0.8s, then rolls up with invuln frames
-    if (t >= 1.0) {
+    // End sequence after all 3 slams (2.34s): thrown fighter stays knocked down on ground for 0.8s, then rolls up with invuln frames
+    if (t >= TOTAL_DUR) {
       attacker.action = 'idle';
       attacker.actionTimer = 0;
       attacker.actionDuration = 0;

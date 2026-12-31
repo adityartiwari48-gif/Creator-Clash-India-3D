@@ -178,7 +178,7 @@ function scheduleIdleDispose(): void {
     if (queue.length === 0 && !workerRunning) {
       disposeOffscreenRig();
     }
-  }, 2200);
+  }, 60_000);
 }
 
 function notifyListeners(fighterId: FighterId, url: string): void {

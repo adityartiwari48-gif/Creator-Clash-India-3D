@@ -29,7 +29,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#e2b08e',
     hairColor: '#18181b',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_17845e82.png',
+      imageUrl: '/assets/aistudio/image_17845e82.jpg',
       sx: 0.1,
       sy: 0.02,
       size: 0.54,
@@ -38,7 +38,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.58,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_17845e82.png',
+      imageUrl: '/assets/aistudio/image_17845e82.jpg',
       sx: 0.08,
       sy: 0.0,
       size: 0.58,
@@ -65,7 +65,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#dba782',
     hairColor: '#171717',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_7e997424.png',
+      imageUrl: '/assets/aistudio/image_7e997424.jpg',
       sx: 0.22,
       sy: 0.12,
       size: 0.56,
@@ -74,7 +74,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.56,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_7e997424.png',
+      imageUrl: '/assets/aistudio/image_7e997424.jpg',
       sx: 0.22,
       sy: 0.12,
       size: 0.56,
@@ -101,7 +101,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#c8946e',
     hairColor: '#18181b',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_a9a77834.png',
+      imageUrl: '/assets/aistudio/image_a9a77834.jpg',
       sx: 0.28,
       sy: 0.02,
       size: 0.44,
@@ -110,7 +110,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.44,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_a9a77834.png',
+      imageUrl: '/assets/aistudio/image_a9a77834.jpg',
       sx: 0.28,
       sy: 0.02,
       size: 0.44,
@@ -137,7 +137,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#dfb08a',
     hairColor: '#1c1917',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_09b12439.png',
+      imageUrl: '/assets/aistudio/image_09b12439.jpg',
       sx: 0.05,
       sy: 0.0,
       size: 0.9,
@@ -146,7 +146,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.9,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_09b12439.png',
+      imageUrl: '/assets/aistudio/image_09b12439.jpg',
       sx: 0.05,
       sy: 0.0,
       size: 0.9,
@@ -173,7 +173,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#ddb08a',
     hairColor: '#1a1715',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_1e7fe2b2.png',
+      imageUrl: '/assets/aistudio/image_1e7fe2b2.jpg',
       sx: 0.06,
       sy: 0.03,
       size: 0.82,
@@ -182,7 +182,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.82,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_1e7fe2b2.png',
+      imageUrl: '/assets/aistudio/image_1e7fe2b2.jpg',
       sx: 0.06,
       sy: 0.03,
       size: 0.82,
@@ -209,7 +209,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#d9a47e',
     hairColor: '#18181b',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_f2ac7809.png',
+      imageUrl: '/assets/aistudio/image_f2ac7809.jpg',
       sx: 0.04,
       sy: 0.01,
       size: 0.92,
@@ -218,7 +218,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.92,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_f2ac7809.png',
+      imageUrl: '/assets/aistudio/image_f2ac7809.jpg',
       sx: 0.04,
       sy: 0.01,
       size: 0.92,
@@ -245,7 +245,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#deb08a',
     hairColor: '#1c1917',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_2779e149.png',
+      imageUrl: '/assets/aistudio/image_2779e149.jpg',
       sx: 0.335,
       sy: 0.32,
       size: 0.2,
@@ -254,7 +254,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.2,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_2779e149.png',
+      imageUrl: '/assets/aistudio/image_2779e149.jpg',
       sx: 0.335,
       sy: 0.32,
       size: 0.2,
@@ -281,7 +281,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#dfad86',
     hairColor: '#1c1917',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_cc5f351e.png',
+      imageUrl: '/assets/aistudio/image_cc5f351e.jpg',
       sx: 0.31,
       sy: 0.0,
       size: 0.6,
@@ -290,7 +290,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.6,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_cc5f351e.png',
+      imageUrl: '/assets/aistudio/image_cc5f351e.jpg',
       sx: 0.31,
       sy: 0.0,
       size: 0.6,
@@ -317,7 +317,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#e2b28d',
     hairColor: '#26211e',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_ba6ff7ce.png',
+      imageUrl: '/assets/aistudio/image_ba6ff7ce.jpg',
       sx: 0.06,
       sy: 0.03,
       size: 0.88,
@@ -326,7 +326,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.88,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_ba6ff7ce.png',
+      imageUrl: '/assets/aistudio/image_ba6ff7ce.jpg',
       sx: 0.06,
       sy: 0.03,
       size: 0.88,
@@ -353,7 +353,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#daa680',
     hairColor: '#1c1917',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_9ea93229.png',
+      imageUrl: '/assets/aistudio/image_9ea93229.jpg',
       sx: 0.1,
       sy: 0.05,
       size: 0.76,
@@ -362,7 +362,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.76,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_9ea93229.png',
+      imageUrl: '/assets/aistudio/image_9ea93229.jpg',
       sx: 0.1,
       sy: 0.05,
       size: 0.76,
@@ -389,7 +389,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
     skinColor: '#d9a782',
     hairColor: '#161412',
     realFaceCrop: {
-      imageUrl: '/assets/aistudio/image_e721a794.png',
+      imageUrl: '/assets/aistudio/image_e721a794.jpg',
       sx: 0.145,
       sy: 0.02,
       size: 0.68,
@@ -398,7 +398,7 @@ export const YOUTUBER_ROSTER: FighterConfig[] = [
       portraitSize: 0.68,
     },
     hudPortrait: {
-      imageUrl: '/assets/aistudio/image_e721a794.png',
+      imageUrl: '/assets/aistudio/image_e721a794.jpg',
       sx: 0.145,
       sy: 0.02,
       size: 0.68,

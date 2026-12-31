@@ -3,107 +3,12 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
-import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
-        registerType: 'autoUpdate',
-        includeAssets: [
-          'favicon.ico',
-          'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-        ],
-        manifest: {
-          id: '/',
-          name: 'Creator Clash India 3D',
-          short_name: 'CreatorClash',
-          description:
-            '3D arena fighting game set across iconic Indian battlegrounds with 11 creators and realistic physics.',
-          theme_color: '#0b0d13',
-          background_color: '#0b0d13',
-          display: 'fullscreen',
-          orientation: 'landscape',
-          start_url: '/',
-          scope: '/',
-          categories: ['games', 'action'],
-          icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
-        workbox: {
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: [
-            '**/assets/aistudio/Record_2026-*',
-            '**/assets/aistudio/Screenshot_2026-*',
-            '**/assets/aistudio/20261227-*',
-            '**/assets/aistudio/image_6396ce5a.png',
-            '**/assets/aistudio/image_23558879.png',
-            '**/assets/aistudio/image_cc98f3f5.png',
-            '**/assets/aistudio/image_68fa7223.png',
-            '**/assets/aistudio/image_526dc98d.png',
-            '**/assets/aistudio/image_ce4e08b8.png',
-            '**/assets/aistudio/image_84fc992f.png',
-          ],
-          navigateFallbackDenylist: [/^\/api\//, /^\/ws$/],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
-        },
-        devOptions: {
-          enabled: false,
-        },
-      }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -120,27 +25,6 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
-          // Skip huge unreferenced chat attachments when packaging dist/ (originals stay safe in public/)
-          const unreferencedChatImages = new Set([
-            'image_6396ce5a.png',
-            'image_23558879.png',
-            'image_cc98f3f5.png',
-            'image_68fa7223.png',
-            'image_526dc98d.png',
-            'image_ce4e08b8.png',
-            'image_84fc992f.png',
-          ]);
-          const distAiAssets = path.resolve(distDir, 'assets/aistudio');
-          if (fs.existsSync(distAiAssets)) {
-            for (const entry of fs.readdirSync(distAiAssets)) {
-              if (
-                /^(Record_2026-|Screenshot_2026-|20261227-)/.test(entry) ||
-                unreferencedChatImages.has(entry)
-              ) {
-                fs.rmSync(path.join(distAiAssets, entry), {force: true});
-              }
-            }
-          }
         },
       },
     ],
@@ -150,13 +34,14 @@ export default defineConfig(() => {
       },
     },
     build: {
+      sourcemap: false,
       chunkSizeWarningLimit: 1200,
       rolldownOptions: {
         output: {
           codeSplitting: {
             groups: [
               {name: 'vendor-three', test: /node_modules[\\/]three/},
-              {name: 'vendor-firebase', test: /node_modules[\\/]@?firebase/},
+              {name: 'vendor-firebase', test: /node_modules[\\/]@firebase/},
               {name: 'vendor-physics', test: /node_modules[\\/]cannon-es/},
               {name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)/},
             ],

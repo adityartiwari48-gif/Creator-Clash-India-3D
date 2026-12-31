@@ -14,8 +14,8 @@ import {
   UserPlus,
   Users,
   X,
-} from 'lucide-react';
-import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
+} from './Icons';
+import type { DocumentData, QueryDocumentSnapshot } from '@firebase/firestore';
 import {
   LeaderboardEntry,
   MatchCategory,

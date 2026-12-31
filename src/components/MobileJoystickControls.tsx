@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Hand, Zap } from 'lucide-react';
+import { Hand, Zap } from './Icons';
 
 function detectTouchMobileDevice(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;

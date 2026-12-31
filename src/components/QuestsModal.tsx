@@ -15,7 +15,7 @@ import {
   Trophy,
   X,
   Zap,
-} from 'lucide-react';
+} from './Icons';
 import {
   ACHIEVEMENTS,
   DailyFightMatchup,

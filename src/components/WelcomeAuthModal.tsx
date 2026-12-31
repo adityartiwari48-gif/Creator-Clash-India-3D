@@ -7,7 +7,7 @@ import {
   Mail,
   ShieldCheck,
   UserRound,
-} from 'lucide-react';
+} from './Icons';
 import { soundManager } from '../audio/soundEngine';
 
 interface WelcomeAuthModalProps {

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Flame, Hand, Shield, Sparkles, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Flame, Hand, Shield, Sparkles, Zap } from './Icons';
 
 interface MoveEntry {
   name: string;

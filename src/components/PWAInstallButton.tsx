@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download } from './Icons';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { soundManager } from '../audio/soundEngine';
 

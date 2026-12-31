@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, Loader2, RefreshCw, Wifi, WifiOff } from 'lucide-react';
+import { Check, Copy, Loader2, RefreshCw, Wifi, WifiOff } from './Icons';
 import { soundManager } from '../audio/soundEngine';
 import { OnlineConnectionState, OnlineTransportMode } from '../multiplayer/multiplayerClient';
 

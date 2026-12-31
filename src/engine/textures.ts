@@ -167,7 +167,7 @@ export function createFanPosterTexture(
       ctx.stroke();
       tex.needsUpdate = true;
     };
-    img.src = '/assets/aistudio/image_4395cf6f.png';
+    img.src = '/assets/aistudio/image_4395cf6f.jpg';
     return tex;
   }
 

@@ -1,4 +1,4 @@
-import { Calendar, CheckCircle2, Crown, Play, ShieldAlert, Swords, X } from 'lucide-react';
+import { Calendar, CheckCircle2, Crown, Play, ShieldAlert, Swords, X } from './Icons';
 import {
   ActiveTournamentRun,
   FighterId,

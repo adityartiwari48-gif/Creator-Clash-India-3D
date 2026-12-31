@@ -9,7 +9,7 @@ import {
   Sparkles,
   Swords,
   X,
-} from 'lucide-react';
+} from './Icons';
 import {
   BossEventDef,
   MetaSaveData,

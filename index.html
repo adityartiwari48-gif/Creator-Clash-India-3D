@@ -11,18 +11,43 @@
     <meta name="screen-orientation" content="landscape" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" href="/pwa-192x192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>Creator Clash India 3D</title>
     <meta
       name="description"
       content="3D arena fighting game set across iconic Indian battlegrounds with customizable fighters and realistic rigid-body physics."
     />
+    <meta name="robots" content="index, follow" />
     <meta property="og:title" content="Creator Clash India 3D" />
+    <meta property="og:site_name" content="Creator Clash India 3D" />
     <meta
       property="og:description"
       content="3D arena fighting game set across iconic Indian battlegrounds with customizable fighters and realistic rigid-body physics."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Creator Clash India 3D" />
+    <meta
+      name="twitter:description"
+      content="3D arena fighting game set across iconic Indian battlegrounds with customizable fighters and realistic rigid-body physics."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "Creator Clash India 3D",
+        "applicationCategory": "Game",
+        "operatingSystem": "Web Browser",
+        "genre": "Fighting",
+        "playMode": ["SinglePlayer", "MultiPlayer"],
+        "description": "3D arena fighting game set across iconic Indian battlegrounds with customizable fighters and realistic rigid-body physics.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
     <link rel="preconnect" href="https://files.catbox.moe" crossorigin />
     <link rel="dns-prefetch" href="https://files.catbox.moe" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -35,5 +60,12 @@
   <body class="bg-[#0b0d13] text-slate-100 antialiased overflow-hidden select-none">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ('serviceWorker' in navigator && location.protocol === 'https:') {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').catch(() => {});
+        });
+      }
+    </script>
   </body>
 </html>

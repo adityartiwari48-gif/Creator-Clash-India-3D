@@ -16,7 +16,7 @@ import {
   Volume2,
   VolumeX,
   X,
-} from 'lucide-react';
+} from './Icons';
 import { MISSIONS, SHOWDOWN_ARENAS, YOUTUBER_ROSTER } from '../data/presets';
 import {
   AIDifficulty,

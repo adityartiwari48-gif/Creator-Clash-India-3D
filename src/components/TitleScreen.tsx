@@ -19,7 +19,7 @@ import {
   Trophy,
   Volume2,
   VolumeX,
-} from 'lucide-react';
+} from './Icons';
 import { soundManager } from '../audio/soundEngine';
 import { FighterId } from '../types/game';
 import { getFighterById } from '../data/presets';

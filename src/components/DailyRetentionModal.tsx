@@ -16,7 +16,7 @@ import {
   Trophy,
   X,
   Zap,
-} from 'lucide-react';
+} from './Icons';
 import {
   CARD_TIER_REWARDS,
   CardTier,

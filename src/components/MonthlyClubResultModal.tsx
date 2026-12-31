@@ -1,4 +1,4 @@
-import { Coins, Crown, Shield, X } from 'lucide-react';
+import { Coins, Crown, Shield, X } from './Icons';
 import {
   MonthlyClubChampion,
   formatMonthLabel,

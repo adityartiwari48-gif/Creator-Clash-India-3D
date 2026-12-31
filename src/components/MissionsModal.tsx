@@ -1,4 +1,4 @@
-import { Check, Lock, Play, Trophy, X } from 'lucide-react';
+import { Check, Lock, Play, Trophy, X } from './Icons';
 import { MISSIONS } from '../data/presets';
 import { MissionId, ProgressionState } from '../types/game';
 import { soundManager } from '../audio/soundEngine';

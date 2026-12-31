@@ -5,7 +5,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
-} from 'firebase/firestore';
+} from '@firebase/firestore';
 import { db } from '../firebase/config';
 import { ArenaId, FighterId } from '../types/game';
 

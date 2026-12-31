@@ -1,4 +1,4 @@
-import { Settings } from 'lucide-react';
+import { Settings } from './Icons';
 import { soundManager } from '../audio/soundEngine';
 
 interface LoadingSplashScreenProps {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -16,7 +16,7 @@ import {
   Trophy,
   Volume2,
   VolumeX,
-} from 'lucide-react';
+} from './Icons';
 import {
   ActiveMissionRun,
   ActiveTournamentRun,
@@ -32,7 +32,7 @@ import { soundManager } from '../audio/soundEngine';
 import { useFighterPortraitUrl } from '../utils/facePortrait';
 import { MobileJoystickControls } from './MobileJoystickControls';
 
-function HudFighterPortrait({
+const HudFighterPortrait = memo(function HudFighterPortrait({
   fighterId,
   fighterName,
   borderClass,
@@ -51,12 +51,15 @@ function HudFighterPortrait({
       <img
         src={faceUrl}
         alt={fighterName}
+        loading="eager"
+        decoding="sync"
+        draggable={false}
         referrerPolicy="no-referrer"
         className="h-full w-full object-cover object-top"
       />
     </div>
   );
-}
+});
 
 interface MatchHUDProps {
   hud: MatchHudSnapshot;

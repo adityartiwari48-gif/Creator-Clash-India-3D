@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { FighterId } from '../types/game';
-import { createMemeTexture } from './textures';
 
 interface ActiveSuperVfx {
   group: THREE.Group;
@@ -16,10 +15,12 @@ function addAdditiveGlowRing(
   y: number,
   color: string,
   triggerTime: number,
+  ringGeo: THREE.TorusGeometry,
+  sphereGeo: THREE.SphereGeometry,
   maxScale = 4.6
 ): void {
   const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(0.95, 0.2, 12, 36),
+    ringGeo,
     new THREE.MeshBasicMaterial({
       color,
       transparent: true,
@@ -33,7 +34,7 @@ function addAdditiveGlowRing(
   group.add(ring);
 
   const flashSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(0.9, 16, 14),
+    sphereGeo,
     new THREE.MeshBasicMaterial({
       color: '#ffffff',
       transparent: true,
@@ -63,42 +64,105 @@ function addAdditiveGlowRing(
   });
 }
 
-function attachTopBanner(
-  _group: THREE.Group,
-  _updaters: ((t: number, dt: number) => void)[],
-  _tex: THREE.Texture,
-  _x: number,
-  _fxRef: { duration: number }
-): void {
-  // Super title and dialogue now render cleanly on the caster's side in MatchHUD
-  // so nothing blocks the 3D super power visuals in the center of the arena.
-}
-
 export class SuperEffectsManager {
   private scene: THREE.Scene;
   private activeEffects: ActiveSuperVfx[] = [];
-  private memeTextures: Record<string, THREE.CanvasTexture> = {};
+  // Persistent lights prevent full-scene Three.js shader recompilation stalls when supers start/end
+  private casterLight: THREE.PointLight;
+  private targetLight: THREE.PointLight;
+  private activeLightFx: ActiveSuperVfx | null = null;
+  private sharedGeos: THREE.BufferGeometry[] = [];
+  private sharedMats: THREE.Material[] = [];
+
+  private shockDiscGeo: THREE.CircleGeometry;
+  private shockRingGeo: THREE.RingGeometry;
+  private counterOuterGeo: THREE.RingGeometry;
+  private counterInnerGeo: THREE.RingGeometry;
+  private shieldRingGeo: THREE.RingGeometry;
+  private shieldCoreGeo: THREE.CircleGeometry;
+  private emberGeo: THREE.SphereGeometry;
+  private emberMat: THREE.MeshBasicMaterial;
+  private glowRingGeo: THREE.TorusGeometry;
+  private flashSphereGeo: THREE.SphereGeometry;
+  private droneBodyGeo: THREE.BoxGeometry;
+  private droneLensGeo: THREE.SphereGeometry;
+  private droneHaloGeo: THREE.TorusGeometry;
+  private blockGeo: THREE.BoxGeometry;
+  private tracerCoreGeo: THREE.CapsuleGeometry;
+  private tracerAuraGeo: THREE.CapsuleGeometry;
+  private tracerCoreMat: THREE.MeshBasicMaterial;
+  private tracerTealMat: THREE.MeshBasicMaterial;
+  private tracerGoldMat: THREE.MeshBasicMaterial;
+  private orbGeo: THREE.SphereGeometry;
+  private boltCoreGeo: THREE.BoxGeometry;
+  private boltGlowGeo: THREE.BoxGeometry;
+  private slabGeo: THREE.BoxGeometry;
+
+  private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
+    g.userData.shared = true;
+    this.sharedGeos.push(g);
+    return g;
+  }
+
+  private trackMat<T extends THREE.Material>(m: T): T {
+    m.userData.shared = true;
+    this.sharedMats.push(m);
+    return m;
+  }
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
-    this.memeTextures = {
-      vlog: createMemeTexture('DRONE SWARM!', '#facc15'),
-      block: createMemeTexture('BEDWARS DROP!', '#2563eb'),
-      spray: createMemeTexture('M416 SPRAY!', '#0f766e'),
-      cringe: createMemeTexture('CRINGE WAVE!', '#ef4444'),
-      drift: createMemeTexture('SUPERCAR RAMPAGE!', '#f59e0b'),
-      booyah: createMemeTexture('BOOYAH BEAM!', '#e11d48'),
-      swap: createMemeTexture('SHADOW CLONE!', '#7c3aed'),
-      roast: createMemeTexture('ROAST TSUNAMI!', '#dc2626'),
-      fact: createMemeTexture('FACT CHECK LASER!', '#0284c7'),
-      switchCombo: createMemeTexture('MULTI-ROLE BLITZ!', '#f59e0b'),
-      bijli: createMemeTexture('BIJLI THUNDER!', '#ea580c'),
-      twist: createMemeTexture('PLOT TWIST!', '#10b981'),
-      nade: createMemeTexture('1v4 CLUTCH!', '#1d4ed8'),
-      viral: createMemeTexture('MEME RAIN!', '#db2777'),
-      checkmate: createMemeTexture('GIANT ROOK!', '#3f3f46'),
-      bench: createMemeTexture('24-HR MYSTERY BOX!', '#0d9488'),
-    };
+    this.casterLight = new THREE.PointLight('#f59e0b', 0, 12, 1.8);
+    this.targetLight = new THREE.PointLight('#f59e0b', 0, 11, 1.8);
+    this.scene.add(this.casterLight, this.targetLight);
+
+    this.shockDiscGeo = this.trackGeo(new THREE.CircleGeometry(0.95, 24));
+    this.shockRingGeo = this.trackGeo(new THREE.RingGeometry(0.76, 1.0, 28));
+    this.counterOuterGeo = this.trackGeo(new THREE.RingGeometry(0.62, 0.78, 28));
+    this.counterInnerGeo = this.trackGeo(new THREE.RingGeometry(0.32, 0.44, 24));
+    this.shieldRingGeo = this.trackGeo(new THREE.RingGeometry(0.46, 0.62, 6));
+    this.shieldCoreGeo = this.trackGeo(new THREE.CircleGeometry(0.46, 6));
+    this.emberGeo = this.trackGeo(new THREE.SphereGeometry(0.065, 6, 6));
+    this.emberMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#fef9c3',
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.glowRingGeo = this.trackGeo(new THREE.TorusGeometry(0.95, 0.2, 10, 28));
+    this.flashSphereGeo = this.trackGeo(new THREE.SphereGeometry(0.9, 12, 10));
+    this.droneBodyGeo = this.trackGeo(new THREE.BoxGeometry(0.82, 0.24, 0.72));
+    this.droneLensGeo = this.trackGeo(new THREE.SphereGeometry(0.22, 10, 8));
+    this.droneHaloGeo = this.trackGeo(new THREE.TorusGeometry(0.56, 0.065, 8, 18));
+    this.blockGeo = this.trackGeo(new THREE.BoxGeometry(0.98, 0.98, 0.98));
+    this.tracerCoreGeo = this.trackGeo(new THREE.CapsuleGeometry(0.11, 1.35, 4, 8));
+    this.tracerAuraGeo = this.trackGeo(new THREE.CapsuleGeometry(0.24, 1.55, 4, 8));
+    this.tracerCoreMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+    this.tracerTealMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#2dd4bf',
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.tracerGoldMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        color: '#fde047',
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.orbGeo = this.trackGeo(new THREE.SphereGeometry(0.55, 12, 10));
+    this.boltCoreGeo = this.trackGeo(new THREE.BoxGeometry(0.32, 2.0, 0.32));
+    this.boltGlowGeo = this.trackGeo(new THREE.BoxGeometry(0.85, 2.15, 0.85));
+    this.slabGeo = this.trackGeo(new THREE.BoxGeometry(0.85, 0.55, 0.14));
   }
 
   public getSuperBannerTitle(fighterId: FighterId): string {
@@ -138,7 +202,7 @@ export class SuperEffectsManager {
   ): void {
     const group = new THREE.Group();
     const disc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.95, 28),
+      this.shockDiscGeo,
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -151,7 +215,7 @@ export class SuperEffectsManager {
     disc.position.set(x, 0.055, 0);
 
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.76, 1.0, 32),
+      this.shockRingGeo,
       new THREE.MeshBasicMaterial({
         color: '#fef08a',
         transparent: true,
@@ -189,7 +253,7 @@ export class SuperEffectsManager {
   public spawnCounterRing(x: number, y = 1.15, duration = 0.36): void {
     const group = new THREE.Group();
     const outer = new THREE.Mesh(
-      new THREE.RingGeometry(0.62, 0.78, 36),
+      this.counterOuterGeo,
       new THREE.MeshBasicMaterial({
         color: '#fef08a',
         transparent: true,
@@ -202,7 +266,7 @@ export class SuperEffectsManager {
     outer.position.set(x, y, 0.35);
 
     const inner = new THREE.Mesh(
-      new THREE.RingGeometry(0.32, 0.44, 32),
+      this.counterInnerGeo,
       new THREE.MeshBasicMaterial({
         color: '#ffffff',
         transparent: true,
@@ -238,7 +302,7 @@ export class SuperEffectsManager {
   public spawnBlockShield(x: number, y = 1.15, dirX = 1, duration = 0.28): void {
     const group = new THREE.Group();
     const shieldRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.46, 0.62, 6),
+      this.shieldRingGeo,
       new THREE.MeshBasicMaterial({
         color: '#38bdf8',
         transparent: true,
@@ -249,7 +313,7 @@ export class SuperEffectsManager {
       })
     );
     const shieldCore = new THREE.Mesh(
-      new THREE.CircleGeometry(0.46, 6),
+      this.shieldCoreGeo,
       new THREE.MeshBasicMaterial({
         color: '#bae6fd',
         transparent: true,
@@ -318,12 +382,16 @@ export class SuperEffectsManager {
                   ? '#facc15'
                   : '#f59e0b';
 
-    // Balanced dynamic lighting so outfits & 3D super props stay razor-sharp (not washed white)
-    const casterLight = new THREE.PointLight(accentHex, 4.5, 12, 1.8);
+    // Reuse persistent scene lights so Three.js never recompiles arena/GLB shaders mid-match
+    const casterLight = this.casterLight;
+    const targetLight = this.targetLight;
+    casterLight.color.set(accentHex);
     casterLight.position.set(casterPos.x, hoverY + 0.4, 1.6);
-    const targetLight = new THREE.PointLight(accentHex, 0, 11, 1.8);
+    casterLight.intensity = 4.5;
+    targetLight.color.set(accentHex);
     targetLight.position.set(targetPos.x, 1.5, 1.8);
-    group.add(casterLight, targetLight);
+    targetLight.intensity = 0;
+    this.activeLightFx = fxRef;
 
     // Bright dual-layer ground charge rings + rising volumetric plasma beam around hovering caster
     const chargeRing = new THREE.Mesh(
@@ -383,18 +451,10 @@ export class SuperEffectsManager {
     group.add(coreBeam);
 
     // Subtle orbiting sparks that accentuate the caster without fogging the arena
-    const emberCount = 12;
-    const emberMat = new THREE.MeshBasicMaterial({
-      color: '#fef9c3',
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const emberGeo = new THREE.SphereGeometry(0.065, 8, 8);
+    const emberCount = 10;
     const embers: THREE.Mesh[] = [];
     for (let ei = 0; ei < emberCount; ei++) {
-      const m = new THREE.Mesh(emberGeo, emberMat);
+      const m = new THREE.Mesh(this.emberGeo, this.emberMat);
       group.add(m);
       embers.push(m);
     }
@@ -494,10 +554,10 @@ export class SuperEffectsManager {
       });
       for (let i = 0; i < 8; i++) {
         const drone = new THREE.Group();
-        const body = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.24, 0.72), droneMat);
-        const lens = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), glowMat);
+        const body = new THREE.Mesh(this.droneBodyGeo, droneMat);
+        const lens = new THREE.Mesh(this.droneLensGeo, glowMat);
         lens.position.set(0, -0.06, 0.3);
-        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.065, 8, 20), rotorMat);
+        const halo = new THREE.Mesh(this.droneHaloGeo, rotorMat);
         halo.rotation.x = Math.PI / 2;
         drone.add(body, lens, halo);
         group.add(drone);
@@ -522,8 +582,7 @@ export class SuperEffectsManager {
         });
       }
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#facc15', 1.25, 5.2);
-      attachTopBanner(group, updaters, this.memeTextures.vlog, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#facc15', 1.25, this.glowRingGeo, this.flashSphereGeo, 5.2);
     } else if (fighterId === 'gamerfleet') {
       // Giant Glowing Bedwars Portal + Massive Falling Emissive Blocks + Impact Burst
       const portal = new THREE.Mesh(
@@ -541,17 +600,17 @@ export class SuperEffectsManager {
       group.add(portal);
 
       const blockColors = ['#3b82f6', '#22d3ee', '#ef4444', '#10b981', '#facc15'];
-      for (let i = 0; i < 12; i++) {
-        const col = blockColors[i % blockColors.length];
-        const block = new THREE.Mesh(
-          new THREE.BoxGeometry(0.98, 0.98, 0.98),
+      const blockMats = blockColors.map(
+        (col) =>
           new THREE.MeshStandardMaterial({
             color: col,
             emissive: col,
             emissiveIntensity: 0.95,
             roughness: 0.25,
           })
-        );
+      );
+      for (let i = 0; i < 10; i++) {
+        const block = new THREE.Mesh(this.blockGeo, blockMats[i % blockMats.length]);
         const startY = 7.4 + (i % 4) * 1.25;
         const delay = i * 0.13;
         const bx = targetPos.x + ((i % 5) - 2) * 0.85;
@@ -568,8 +627,7 @@ export class SuperEffectsManager {
         });
       }
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#22d3ee', 1.2, 5.5);
-      attachTopBanner(group, updaters, this.memeTextures.block, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#22d3ee', 1.2, this.glowRingGeo, this.flashSphereGeo, 5.5);
     } else if (fighterId === 'scout_sniper') {
       // M416 Heavy Tracer Barrage + Glowing Muzzle Flare + Target Shockwaves
       const muzzle = new THREE.Mesh(
@@ -589,21 +647,12 @@ export class SuperEffectsManager {
         (muzzle.material as THREE.MeshBasicMaterial).opacity = t > fxRef.duration - 0.45 ? 0 : 0.92;
       });
 
-      for (let i = 0; i < 22; i++) {
+      for (let i = 0; i < 18; i++) {
         const tracerGroup = new THREE.Group();
-        const core = new THREE.Mesh(
-          new THREE.CapsuleGeometry(0.11, 1.35, 4, 8),
-          new THREE.MeshBasicMaterial({ color: '#ffffff' })
-        );
+        const core = new THREE.Mesh(this.tracerCoreGeo, this.tracerCoreMat);
         const aura = new THREE.Mesh(
-          new THREE.CapsuleGeometry(0.24, 1.55, 4, 8),
-          new THREE.MeshBasicMaterial({
-            color: i % 2 === 0 ? '#2dd4bf' : '#fde047',
-            transparent: true,
-            opacity: 0.82,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          })
+          this.tracerAuraGeo,
+          i % 2 === 0 ? this.tracerTealMat : this.tracerGoldMat
         );
         tracerGroup.add(core, aura);
 
@@ -623,8 +672,7 @@ export class SuperEffectsManager {
         });
       }
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#2dd4bf', 1.25, 4.8);
-      attachTopBanner(group, updaters, this.memeTextures.spray, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#2dd4bf', 1.25, this.glowRingGeo, this.flashSphereGeo, 4.8);
     } else if (fighterId === 'triggered_insaan') {
       // Cringe Shockwave: Dual-Layer Massive Sonic Beam + 8 Bright Expanding Rings
       const sx = casterPos.x + dirSign * 0.5;
@@ -690,8 +738,7 @@ export class SuperEffectsManager {
         (outerBeam.material as THREE.MeshBasicMaterial).opacity = 0.62 * fade;
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#ef4444', 1.25, 5.2);
-      attachTopBanner(group, updaters, this.memeTextures.cringe, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#ef4444', 1.25, this.glowRingGeo, this.flashSphereGeo, 5.2);
     } else if (fighterId === 'techno_gamerz') {
       // Giant Golden Supercar Drift Rampage + Neon Underglow + Exhaust Flame Trail
       const car = new THREE.Group();
@@ -782,9 +829,8 @@ export class SuperEffectsManager {
         flame.scale.set(1, 0.85 + Math.sin(t * 32) * 0.35, 1);
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#f59e0b', 0.65, 5.0);
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#38bdf8', 1.85, 5.0);
-      attachTopBanner(group, updaters, this.memeTextures.drift, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#f59e0b', 0.65, this.glowRingGeo, this.flashSphereGeo, 5.0);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#38bdf8', 1.85, this.glowRingGeo, this.flashSphereGeo, 5.0);
     } else if (fighterId === 'total_gaming') {
       // Booyah Beam: Massive Twin-Layer Crimson/Gold Energy Beam + Huge Fireball
       const sx = casterPos.x + dirSign * 0.5;
@@ -839,8 +885,7 @@ export class SuperEffectsManager {
         outerBeam.scale.set(beamScale * 1.15, 1, beamScale * 1.15);
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#fb923c', 1.25, 5.6);
-      attachTopBanner(group, updaters, this.memeTextures.booyah, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#fb923c', 1.25, this.glowRingGeo, this.flashSphereGeo, 5.6);
     } else if (fighterId === 'mythpat') {
       // Shadow Swap / Warp Slam: Giant Neon Violet & Gold Shockwave Vortices + Orbiting Shadow Orbs
       for (let i = 0; i < 8; i++) {
@@ -868,7 +913,7 @@ export class SuperEffectsManager {
 
       for (let c = 0; c < 4; c++) {
         const orb = new THREE.Mesh(
-          new THREE.SphereGeometry(0.55, 14, 12),
+          this.orbGeo,
           new THREE.MeshBasicMaterial({
             color: c % 2 === 0 ? '#a855f7' : '#fde047',
             transparent: true,
@@ -890,8 +935,7 @@ export class SuperEffectsManager {
         });
       }
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#c084fc', 1.25, 5.4);
-      attachTopBanner(group, updaters, this.memeTextures.swap, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#c084fc', 1.25, this.glowRingGeo, this.flashSphereGeo, 5.4);
     } else if (fighterId === 'carryminati') {
       // Roast Tsunami: Giant Flaming Mic Meteor + Blazing Crimson Tsunami Waves
       const micGroup = new THREE.Group();
@@ -968,8 +1012,7 @@ export class SuperEffectsManager {
         });
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#ef4444', 1.15, 5.8);
-      attachTopBanner(group, updaters, this.memeTextures.roast, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#ef4444', 1.15, this.glowRingGeo, this.flashSphereGeo, 5.8);
     } else if (fighterId === 'dhruv_explainer') {
       // Fact Check Laser: Blinding Dual-Core Orbital Cyan Laser + Double Spinning Gyro Halos
       const sx = casterPos.x + dirSign * 0.5;
@@ -1037,8 +1080,7 @@ export class SuperEffectsManager {
         halo.scale.setScalar(1 + Math.sin(t * 9) * 0.28);
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#38bdf8', 1.25, 5.2);
-      attachTopBanner(group, updaters, this.memeTextures.fact, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#38bdf8', 1.25, this.glowRingGeo, this.flashSphereGeo, 5.2);
     } else if (fighterId === 'bb_ki_vines') {
       // Multi-Character Blitz: 6 Large Glowing Golden Clones + Energy Trails Converging
       const cloneMat = new THREE.MeshStandardMaterial({
@@ -1071,8 +1113,7 @@ export class SuperEffectsManager {
         });
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#f59e0b', 1.25, 5.5);
-      attachTopBanner(group, updaters, this.memeTextures.switchCombo, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#f59e0b', 1.25, this.glowRingGeo, this.flashSphereGeo, 5.5);
     } else if (fighterId === 'ashish_sketch') {
       // Bijli Thunder Strike: Massive Jagged Sky Lightning Bolts + Blazing Discharge Rings
       const coreBoltMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
@@ -1086,8 +1127,8 @@ export class SuperEffectsManager {
       const bolts: THREE.Group[] = [];
       for (let seg = 0; seg < 6; seg++) {
         const boltGroup = new THREE.Group();
-        const core = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.0, 0.32), coreBoltMat);
-        const aura = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.15, 0.85), glowBoltMat);
+        const core = new THREE.Mesh(this.boltCoreGeo, coreBoltMat);
+        const aura = new THREE.Mesh(this.boltGlowGeo, glowBoltMat);
         boltGroup.add(core, aura);
         boltGroup.position.set(targetPos.x + (seg % 2 === 0 ? -0.42 : 0.42), 1.0 + seg * 1.45, 0);
         boltGroup.rotation.z = seg % 2 === 0 ? 0.36 : -0.36;
@@ -1118,8 +1159,7 @@ export class SuperEffectsManager {
         (impactRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - (t % 0.8) * 1.15);
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#fde047', 1.2, 5.6);
-      attachTopBanner(group, updaters, this.memeTextures.bijli, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#fde047', 1.2, this.glowRingGeo, this.flashSphereGeo, 5.6);
     } else if (fighterId === 'round2_squad') {
       // Plot Twist Uppercut: Colossal Twin-Core Emerald Energy Pillar + Boombox Shockwaves
       const corePillar = new THREE.Mesh(
@@ -1150,8 +1190,7 @@ export class SuperEffectsManager {
         (outerPillar.material as THREE.MeshBasicMaterial).opacity = 0.72 * fade;
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#10b981', 1.2, 5.5);
-      attachTopBanner(group, updaters, this.memeTextures.twist, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#10b981', 1.2, this.glowRingGeo, this.flashSphereGeo, 5.5);
     } else if (fighterId === 'mortal_clutch') {
       // 1v4 Nade Blast: 3 Glowing Arcing Grenades + Mega Fireball Explosion Dome
       const nades: THREE.Mesh[] = [];
@@ -1199,8 +1238,7 @@ export class SuperEffectsManager {
         }
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#f97316', 1.1, 5.8);
-      attachTopBanner(group, updaters, this.memeTextures.nade, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#f97316', 1.1, this.glowRingGeo, this.flashSphereGeo, 5.8);
     } else if (fighterId === 'slayy_duo') {
       // Meme Rain / Viral Shockwave: Massive Dual-Tone Expanding Rings + Raining Glowing Meme Slabs
       for (let i = 0; i < 6; i++) {
@@ -1225,13 +1263,10 @@ export class SuperEffectsManager {
         });
       }
 
+      const slabPinkMat = new THREE.MeshBasicMaterial({ color: '#f472b6' });
+      const slabBlueMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
       for (let m = 0; m < 8; m++) {
-        const slab = new THREE.Mesh(
-          new THREE.BoxGeometry(0.85, 0.55, 0.14),
-          new THREE.MeshBasicMaterial({
-            color: m % 2 === 0 ? '#f472b6' : '#38bdf8',
-          })
-        );
+        const slab = new THREE.Mesh(this.slabGeo, m % 2 === 0 ? slabPinkMat : slabBlueMat);
         const startY = 7.6 + (m % 3) * 1.2;
         const delay = m * 0.16;
         slab.position.set(targetPos.x + ((m % 5) - 2) * 0.78, startY, ((m % 2) - 0.5) * 0.45);
@@ -1244,8 +1279,7 @@ export class SuperEffectsManager {
         });
       }
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#ec4899', 1.25, 5.4);
-      attachTopBanner(group, updaters, this.memeTextures.viral, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#ec4899', 1.25, this.glowRingGeo, this.flashSphereGeo, 5.4);
     } else if (fighterId === 'samay_chess') {
       // Giant Rook Slam: Colossal 1.55x Glowing Chess Rook Meteor + Massive Shock Ring
       const rook = new THREE.Group();
@@ -1301,8 +1335,7 @@ export class SuperEffectsManager {
         (ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - rt * 0.6);
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#e2e8f0', 1.2, 5.8);
-      attachTopBanner(group, updaters, this.memeTextures.checkmate, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#e2e8f0', 1.2, this.glowRingGeo, this.flashSphereGeo, 5.8);
     } else {
       // Geeky Tech — Giant Glowing Quantum Mystery Box + Expanding Wireframe Overload Orb
       const box = new THREE.Mesh(
@@ -1356,8 +1389,7 @@ export class SuperEffectsManager {
         ring.scale.setScalar(1 + t * 3.1);
       });
 
-      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#14b8a6', 1.25, 5.5);
-      attachTopBanner(group, updaters, this.memeTextures.bench, targetPos.x, fxRef);
+      addAdditiveGlowRing(group, updaters, targetPos.x, targetPos.y, '#14b8a6', 1.25, this.glowRingGeo, this.flashSphereGeo, 5.5);
     }
 
     this.scene.add(group);
@@ -1370,13 +1402,13 @@ export class SuperEffectsManager {
     group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const m = obj as THREE.Mesh;
-        if (!disposedGeos.has(m.geometry)) {
+        if (!m.geometry.userData.shared && !disposedGeos.has(m.geometry)) {
           disposedGeos.add(m.geometry);
           m.geometry.dispose();
         }
         const mats = Array.isArray(m.material) ? m.material : [m.material];
         mats.forEach((mat) => {
-          if (!disposedMats.has(mat)) {
+          if (!mat.userData.shared && !disposedMats.has(mat)) {
             disposedMats.add(mat);
             mat.dispose();
           }
@@ -1394,6 +1426,11 @@ export class SuperEffectsManager {
         this.scene.remove(fx.group);
         this.disposeEffectGroup(fx.group);
         this.activeEffects.splice(i, 1);
+        if (this.activeLightFx === fx) {
+          this.activeLightFx = null;
+          this.casterLight.intensity = 0;
+          this.targetLight.intensity = 0;
+        }
       }
     }
   }
@@ -1404,10 +1441,17 @@ export class SuperEffectsManager {
       this.disposeEffectGroup(fx.group);
     }
     this.activeEffects = [];
+    this.activeLightFx = null;
+    this.casterLight.intensity = 0;
+    this.targetLight.intensity = 0;
   }
 
   public dispose(): void {
     this.clear();
-    Object.values(this.memeTextures).forEach((t) => t.dispose());
+    this.scene.remove(this.casterLight, this.targetLight);
+    for (const g of this.sharedGeos) g.dispose();
+    for (const m of this.sharedMats) m.dispose();
+    this.sharedGeos = [];
+    this.sharedMats = [];
   }
 }

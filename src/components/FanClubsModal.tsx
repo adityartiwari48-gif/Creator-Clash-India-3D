@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Award, CalendarDays, Check, Coins, Crown, Loader2, RefreshCw, Shield, Trophy, X } from 'lucide-react';
+import { Award, CalendarDays, Check, Coins, Crown, Loader2, RefreshCw, Shield, Trophy, X } from './Icons';
 import {
   ClubYearHistoryEntry,
   FanClubStanding,

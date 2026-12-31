@@ -1,4 +1,4 @@
-import { Crown, Gamepad2, Shield, Sparkles, X } from 'lucide-react';
+import { Crown, Gamepad2, Shield, Sparkles, X } from './Icons';
 import { soundManager } from '../audio/soundEngine';
 
 interface AboutOwnerModalProps {

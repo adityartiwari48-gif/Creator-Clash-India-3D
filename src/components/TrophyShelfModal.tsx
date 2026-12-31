@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Award, X } from 'lucide-react';
+import { Award, X } from './Icons';
 import { MissionId, ProgressionState } from '../types/game';
 import { soundManager } from '../audio/soundEngine';
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, Star, X } from 'lucide-react';
+import { CheckCircle2, Star, X } from './Icons';
 import { SavedRating } from '../firebase/services';
 import { soundManager } from '../audio/soundEngine';
 

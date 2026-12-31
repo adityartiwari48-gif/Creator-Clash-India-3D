@@ -9,7 +9,7 @@ import {
   signInWithRedirect,
   signOut,
   updateProfile,
-} from 'firebase/auth';
+} from '@firebase/auth';
 import {
   DocumentData,
   QueryDocumentSnapshot,
@@ -28,13 +28,15 @@ import {
   startAfter,
   updateDoc,
   where,
-} from 'firebase/firestore';
+} from '@firebase/firestore';
 import {
   ClubYearHistoryEntry,
   FriendRequestRecord,
   FriendRequestStatus,
   MonthlyClubChampion,
   buildFriendPairId,
+  getCurrentSeasonInfo,
+  getPreviousMonthKey,
 } from '../data/features';
 import { FighterId, ProgressionState } from '../types/game';
 import {
@@ -66,8 +68,12 @@ export interface SavedRating {
 export interface OwnerUserRow {
   uid: string;
   displayName: string;
+  handle: string;
   email: string;
   tournamentWins: number;
+  rp: number | null;
+  bestRp: number | null;
+  hasLeaderboard: boolean;
   updatedLabel: string;
 }
 
@@ -77,6 +83,7 @@ export interface OwnerRatingRow {
   stars: number;
   comment: string;
   platform: 'phone' | 'desktop';
+  hidden: boolean;
   updatedLabel: string;
 }
 
@@ -86,6 +93,12 @@ export interface OwnerGuestRow {
   createdLabel: string;
 }
 
+export interface OwnerClubStandingRow {
+  clubId: FighterId;
+  points: number;
+  weekKey: string;
+}
+
 export interface OwnerAnalyticsSnapshot {
   signedInCount: number;
   guestCount: number;
@@ -93,7 +106,32 @@ export interface OwnerAnalyticsSnapshot {
   recentUsers: OwnerUserRow[];
   recentGuests: OwnerGuestRow[];
   recentRatings: OwnerRatingRow[];
+  clubStandings: OwnerClubStandingRow[];
+  prevClubChampion: MonthlyClubChampion | null;
+  clubYearHistory: ClubYearHistoryEntry[];
+  currentMonthKey: string;
+  currentYear: number;
 }
+
+export type AnnouncementType = 'info' | 'event' | 'update';
+
+export interface AppSettings {
+  announcementEnabled: boolean;
+  announcementText: string;
+  announcementType: AnnouncementType;
+  announcementId: string;
+  maintenanceEnabled: boolean;
+  maintenanceMessage: string;
+}
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  announcementEnabled: false,
+  announcementText: '',
+  announcementType: 'update',
+  announcementId: 'init',
+  maintenanceEnabled: false,
+  maintenanceMessage: 'Back soon — updating the game with something awesome!',
+};
 
 export function isOwnerAdmin(user: User | null): boolean {
   if (!user || !user.emailVerified || !user.email) return false;
@@ -451,6 +489,10 @@ export async function fetchOwnerAnalytics(): Promise<OwnerAnalyticsSnapshot> {
   }
 
   try {
+    const currentMonthKey = getCurrentSeasonInfo().seasonKey;
+    const prevMonthKey = getPreviousMonthKey();
+    const currentYear = new Date().getFullYear();
+
     const [
       usersCountSnap,
       guestsCountSnap,
@@ -458,24 +500,46 @@ export async function fetchOwnerAnalytics(): Promise<OwnerAnalyticsSnapshot> {
       recentUsersSnap,
       recentGuestsSnap,
       recentRatingsSnap,
+      leaderboardSnap,
+      warData,
+      yearHistory,
     ] = await Promise.all([
       getCountFromServer(collection(db, 'users')),
       getCountFromServer(collection(db, 'guest_logs')),
       getCountFromServer(collection(db, 'ratings')),
-      getDocs(query(collection(db, 'users'), orderBy('updatedAt', 'desc'), limit(50))),
-      getDocs(query(collection(db, 'guest_logs'), orderBy('createdAt', 'desc'), limit(50))),
-      getDocs(query(collection(db, 'ratings'), orderBy('updatedAt', 'desc'), limit(50))),
+      getDocs(query(collection(db, 'users'), orderBy('updatedAt', 'desc'), limit(100))),
+      getDocs(query(collection(db, 'guest_logs'), orderBy('createdAt', 'desc'), limit(100))),
+      getDocs(query(collection(db, 'ratings'), orderBy('updatedAt', 'desc'), limit(100))),
+      getDocs(query(collection(db, 'leaderboard'), orderBy('rp', 'desc'), limit(100))),
+      fetchCreatorWarStandings(currentMonthKey, prevMonthKey),
+      fetchClubYearHistory(currentYear),
     ]);
+
+    const lbByUid = new Map<string, { handle: string; rp: number; bestRp: number }>();
+    for (const d of leaderboardSnap.docs) {
+      const ld = d.data();
+      lbByUid.set(d.id, {
+        handle: typeof ld.handle === 'string' ? ld.handle : 'Player',
+        rp: clampInt(ld.rp, 0, 99999, STARTING_RP),
+        bestRp: clampInt(ld.bestRp, 0, 99999, STARTING_RP),
+      });
+    }
 
     const recentUsers: OwnerUserRow[] = recentUsersSnap.docs.map((d) => {
       const data = d.data();
+      const uid = String(data.uid || d.id);
       const prog = data.progression as { tournamentWins?: number } | undefined;
+      const lb = lbByUid.get(uid);
       return {
-        uid: String(data.uid || d.id),
+        uid,
         displayName: typeof data.displayName === 'string' ? data.displayName : 'Player',
+        handle: lb ? lb.handle : (typeof data.displayName === 'string' ? data.displayName : 'Player'),
         email: typeof data.email === 'string' ? data.email : '',
         tournamentWins:
           typeof prog?.tournamentWins === 'number' ? prog.tournamentWins : 0,
+        rp: lb ? lb.rp : null,
+        bestRp: lb ? lb.bestRp : null,
+        hasLeaderboard: Boolean(lb),
         updatedLabel: formatTimestamp(data.updatedAt),
       };
     });
@@ -500,6 +564,7 @@ export async function fetchOwnerAnalytics(): Promise<OwnerAnalyticsSnapshot> {
             : 5,
         comment: typeof data.comment === 'string' ? data.comment : '',
         platform: data.platform === 'phone' ? 'phone' : 'desktop',
+        hidden: data.hidden === true,
         updatedLabel: formatTimestamp(data.updatedAt),
       };
     });
@@ -511,9 +576,172 @@ export async function fetchOwnerAnalytics(): Promise<OwnerAnalyticsSnapshot> {
       recentUsers,
       recentGuests,
       recentRatings,
+      clubStandings: warData.standings,
+      prevClubChampion: warData.prevChampion,
+      clubYearHistory: yearHistory,
+      currentMonthKey,
+      currentYear,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'owner_analytics');
+  }
+}
+
+export function subscribeAppSettings(
+  onUpdate: (settings: AppSettings) => void
+): () => void {
+  const ref = doc(db, 'app_settings', 'global');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(DEFAULT_APP_SETTINGS);
+        return;
+      }
+      const d = snap.data();
+      const rawType = d.announcementType;
+      const announcementType: AnnouncementType =
+        rawType === 'info' || rawType === 'event' || rawType === 'update' ? rawType : 'update';
+      onUpdate({
+        announcementEnabled: d.announcementEnabled === true,
+        announcementText: typeof d.announcementText === 'string' ? d.announcementText.slice(0, 180) : '',
+        announcementType,
+        announcementId:
+          typeof d.announcementId === 'string' && /^[a-zA-Z0-9_\-]{1,40}$/.test(d.announcementId)
+            ? d.announcementId
+            : 'init',
+        maintenanceEnabled: d.maintenanceEnabled === true,
+        maintenanceMessage:
+          typeof d.maintenanceMessage === 'string' && d.maintenanceMessage.trim().length > 0
+            ? d.maintenanceMessage.slice(0, 220)
+            : DEFAULT_APP_SETTINGS.maintenanceMessage,
+      });
+    },
+    () => {
+      onUpdate(DEFAULT_APP_SETTINGS);
+    }
+  );
+}
+
+export async function saveAppSettings(next: AppSettings): Promise<void> {
+  const current = auth.currentUser;
+  if (!isOwnerAdmin(current)) {
+    handleFirestoreError(new Error('Owner access required'), OperationType.WRITE, 'app_settings/global');
+  }
+  const safeId =
+    /^[a-zA-Z0-9_\-]{1,40}$/.test(next.announcementId)
+      ? next.announcementId
+      : `ann_${Date.now()}`;
+  const payload = {
+    announcementEnabled: Boolean(next.announcementEnabled),
+    announcementText: next.announcementText.trim().slice(0, 180),
+    announcementType:
+      next.announcementType === 'info' || next.announcementType === 'event'
+        ? next.announcementType
+        : 'update',
+    announcementId: safeId,
+    maintenanceEnabled: Boolean(next.maintenanceEnabled),
+    maintenanceMessage:
+      next.maintenanceMessage.trim().slice(0, 220) || DEFAULT_APP_SETTINGS.maintenanceMessage,
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'app_settings', 'global'), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'app_settings/global');
+  }
+}
+
+export async function adminGiftPlayerCoins(
+  targetUid: string,
+  delta: number
+): Promise<'ok' | 'no_wallet' | 'error'> {
+  if (!isOwnerAdmin(auth.currentUser)) return 'error';
+  const safeDelta = Math.round(delta);
+  if (!Number.isFinite(safeDelta) || safeDelta === 0) return 'error';
+  try {
+    const ref = doc(db, 'users', targetUid, 'meta', 'state');
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return 'no_wallet';
+    const currentCoins = clampInt(snap.data().coins, 0, 999999, 0);
+    const nextCoins = Math.max(0, Math.min(999999, currentCoins + safeDelta));
+    await updateDoc(ref, {
+      coins: nextCoins,
+      updatedAt: serverTimestamp(),
+    });
+    return 'ok';
+  } catch {
+    return 'error';
+  }
+}
+
+export async function adminGiftPlayerRp(
+  targetUid: string,
+  delta: number
+): Promise<{ status: 'ok' | 'no_profile' | 'error'; nextRp?: number; nextBestRp?: number }> {
+  if (!isOwnerAdmin(auth.currentUser)) return { status: 'error' };
+  const safeDelta = Math.round(delta);
+  if (!Number.isFinite(safeDelta) || safeDelta === 0) return { status: 'error' };
+  try {
+    const ref = doc(db, 'leaderboard', targetUid);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return { status: 'no_profile' };
+    const d = snap.data();
+    const curRp = clampInt(d.rp, 0, 99999, STARTING_RP);
+    const curBest = clampInt(d.bestRp, 0, 99999, curRp);
+    const nextRp = Math.max(0, Math.min(99999, curRp + safeDelta));
+    const nextBestRp = Math.max(curBest, nextRp);
+    await updateDoc(ref, {
+      rp: nextRp,
+      bestRp: nextBestRp,
+      updatedAt: serverTimestamp(),
+    });
+    return { status: 'ok', nextRp, nextBestRp };
+  } catch {
+    return { status: 'error' };
+  }
+}
+
+export async function adminResetPlayerHandle(targetUid: string): Promise<boolean> {
+  if (!isOwnerAdmin(auth.currentUser)) return false;
+  try {
+    const userRef = doc(db, 'users', targetUid);
+    const lbRef = doc(db, 'leaderboard', targetUid);
+    const [userSnap, lbSnap] = await Promise.all([getDoc(userRef), getDoc(lbRef)]);
+    const tasks: Promise<void>[] = [];
+    if (userSnap.exists()) {
+      tasks.push(updateDoc(userRef, { displayName: 'Player', updatedAt: serverTimestamp() }));
+    }
+    if (lbSnap.exists()) {
+      tasks.push(updateDoc(lbRef, { handle: 'Player', updatedAt: serverTimestamp() }));
+    }
+    await Promise.all(tasks);
+    return tasks.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function adminSetRatingHidden(ratingId: string, hidden: boolean): Promise<boolean> {
+  if (!isOwnerAdmin(auth.currentUser)) return false;
+  try {
+    await updateDoc(doc(db, 'ratings', ratingId), {
+      hidden,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function adminDeleteRating(ratingId: string): Promise<boolean> {
+  if (!isOwnerAdmin(auth.currentUser)) return false;
+  try {
+    await deleteDoc(doc(db, 'ratings', ratingId));
+    return true;
+  } catch {
+    return false;
   }
 }
 

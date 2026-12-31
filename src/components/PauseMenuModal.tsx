@@ -15,7 +15,7 @@ import {
   Volume2,
   VolumeX,
   X,
-} from 'lucide-react';
+} from './Icons';
 import { GameSettings, GraphicsQuality } from '../types/game';
 import { soundManager } from '../audio/soundEngine';
 import { MoveListPanel } from './MoveListPanel';

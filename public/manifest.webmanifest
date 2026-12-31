@@ -1,0 +1,34 @@
+{
+  "id": "/",
+  "name": "Creator Clash India 3D",
+  "short_name": "CreatorClash",
+  "description": "3D arena fighting game set across iconic Indian battlegrounds with 11 creators and realistic physics.",
+  "theme_color": "#0b0d13",
+  "background_color": "#0b0d13",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "start_url": "/",
+  "scope": "/",
+  "lang": "en",
+  "categories": ["games", "action"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

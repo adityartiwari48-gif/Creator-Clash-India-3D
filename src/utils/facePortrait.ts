@@ -795,12 +795,13 @@ export function useFighterPortraitUrl(fighter: FighterConfig): string {
   useEffect(() => {
     const cached = getCached3DPortrait(fighter.id);
     if (cached) {
-      setUrl(cached);
+      setUrl((prev) => (prev === cached ? prev : cached));
       return;
     }
-    setUrl(getFighterAvatarUrl(fighter));
+    const fallback = getFighterAvatarUrl(fighter);
+    setUrl((prev) => (prev === fallback ? prev : fallback));
     const unsubscribe = subscribe3DPortrait(fighter.id, (renderedUrl) => {
-      setUrl(renderedUrl);
+      setUrl((prev) => (prev === renderedUrl ? prev : renderedUrl));
     });
     request3DPortrait(fighter, true);
     return unsubscribe;
