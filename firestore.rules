@@ -131,35 +131,6 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidAppSettings(data) {
-      return data.keys().hasAll([
-          'announcementEnabled',
-          'announcementText',
-          'announcementType',
-          'announcementId',
-          'maintenanceEnabled',
-          'maintenanceMessage',
-          'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'announcementEnabled',
-          'announcementText',
-          'announcementType',
-          'announcementId',
-          'maintenanceEnabled',
-          'maintenanceMessage',
-          'updatedAt'
-        ]) &&
-        data.announcementEnabled is bool &&
-        data.announcementText is string && data.announcementText.size() <= 180 &&
-        data.announcementType in ['info', 'event', 'update'] &&
-        data.announcementId is string && data.announcementId.size() >= 1 && data.announcementId.size() <= 40 &&
-        data.announcementId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.maintenanceEnabled is bool &&
-        data.maintenanceMessage is string && data.maintenanceMessage.size() <= 220 &&
-        data.updatedAt is timestamp;
-    }
-
     function isValidGuestLog(data, guestId) {
       return data.keys().hasAll(['guestId', 'platform', 'createdAt']) &&
         data.keys().hasOnly(['guestId', 'platform', 'createdAt']) &&
@@ -694,21 +665,6 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
         );
       allow delete: if isValidRoomCode(roomCode) && isAdmin();
-    }
-
-    // Global owner-controlled announcement banner & maintenance toggle (zero PII; public read, verified owner admin write)
-    match /app_settings/{docId} {
-      allow get: if docId == 'global';
-      allow list: if false;
-      allow create: if docId == 'global' &&
-        isAdmin() &&
-        isValidAppSettings(incoming()) &&
-        incoming().updatedAt == request.time;
-      allow update: if docId == 'global' &&
-        isAdmin() &&
-        isValidAppSettings(incoming()) &&
-        incoming().updatedAt == request.time;
-      allow delete: if false;
     }
   }
 }

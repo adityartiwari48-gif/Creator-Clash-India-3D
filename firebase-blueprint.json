@@ -355,34 +355,6 @@
         "createdAt",
         "updatedAt"
       ]
-    },
-    "AppSettings": {
-      "title": "AppSettings",
-      "description": "Global owner-controlled game settings for live announcement banner and maintenance screen.",
-      "type": "object",
-      "properties": {
-        "announcementEnabled": { "type": "boolean" },
-        "announcementText": { "type": "string", "maxLength": 180 },
-        "announcementType": { "type": "string", "enum": ["info", "event", "update"] },
-        "announcementId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "maintenanceEnabled": { "type": "boolean" },
-        "maintenanceMessage": { "type": "string", "maxLength": 220 },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "announcementEnabled",
-        "announcementText",
-        "announcementType",
-        "announcementId",
-        "maintenanceEnabled",
-        "maintenanceMessage",
-        "updatedAt"
-      ]
     }
   },
   "firestore": {
@@ -429,10 +401,6 @@
     "/online_rooms/{roomCode}": {
       "schema": { "$ref": "#/entities/OnlineRoom" },
       "description": "Ephemeral room-code WebRTC signaling docs (no list access, strict room code format, zero PII)."
-    },
-    "/app_settings/{docId}": {
-      "schema": { "$ref": "#/entities/AppSettings" },
-      "description": "Publicly readable global announcement banner and maintenance toggle, writable strictly by verified owner admin."
     }
   }
 }

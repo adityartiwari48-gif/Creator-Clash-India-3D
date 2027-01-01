@@ -168,8 +168,6 @@ import { soundManager } from './audio/soundEngine';
 import { onAuthStateChanged, User } from '@firebase/auth';
 import { auth } from './firebase/config';
 import {
-  AppSettings,
-  DEFAULT_APP_SETTINGS,
   SavedRating,
   addCreatorWarPoints,
   checkGoogleRedirectResult,
@@ -197,7 +195,6 @@ import {
   signOutUser,
   signUpWithEmail,
   submitCloudRating,
-  subscribeAppSettings,
   subscribeFriendRequests,
   syncUserProfileAndLoadProgression,
   updateUserPresence,
@@ -210,7 +207,6 @@ const AUTH_CHOICE_STORAGE_KEY = 'creator_clash_india_auth_choice_v1';
 const GUEST_RATING_STORAGE_KEY = 'creator_clash_india_guest_rating_v1';
 const SEEN_CLUB_MONTH_STORAGE_KEY = 'creator_clash_seen_club_month_v1';
 const SEEN_CLUB_YEAR_STORAGE_KEY = 'creator_clash_seen_club_year_v1';
-const DISMISSED_ANNOUNCEMENT_KEY = 'creator_clash_dismissed_announcement_v1';
 const MONTHLY_CLUB_WINNER_BONUS_COINS = 100;
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -415,20 +411,6 @@ export default function App() {
   const [showRateUs, setShowRateUs] = useState(false);
   const [showAboutOwner, setShowAboutOwner] = useState(false);
   const [showOwnerStats, setShowOwnerStats] = useState(false);
-  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
-  const [dismissedAnnouncementId, setDismissedAnnouncementId] = useState<string>(() => {
-    try {
-      return localStorage.getItem(DISMISSED_ANNOUNCEMENT_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
-  useEffect(() => {
-    const unsub = subscribeAppSettings((next) => {
-      setAppSettings(next);
-    });
-    return () => unsub();
-  }, []);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [playerProfile, setPlayerProfile] = useState<PlayerProfileData>(() =>
     createDefaultProfile('guest', 'Guest', null)
@@ -2679,11 +2661,7 @@ export default function App() {
       )}
 
       {showOwnerStats && ownerAccess && (
-        <OwnerStatsModal
-          appSettings={appSettings}
-          onSettingsSaved={(next) => setAppSettings(next)}
-          onClose={() => setShowOwnerStats(false)}
-        />
+        <OwnerStatsModal onClose={() => setShowOwnerStats(false)} />
       )}
 
       {showProfileModal && (
@@ -3137,89 +3115,6 @@ export default function App() {
             {verifyStatusMsg && (
               <span className="text-[11px] text-emerald-200">{verifyStatusMsg}</span>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Live Owner Announcement Banner (shown to all players outside matches) */}
-      {appSettings.announcementEnabled &&
-        appSettings.announcementText.trim().length > 0 &&
-        dismissedAnnouncementId !== appSettings.announcementId &&
-        screen !== 'match' &&
-        !appSettings.maintenanceEnabled && (
-          <div className="fixed top-2.5 left-1/2 z-[60] w-[min(94vw,540px)] -translate-x-1/2 rounded-xl border border-sky-400/60 bg-[#0b1324]/95 px-3.5 py-2 text-xs text-white shadow-[0_14px_38px_rgba(0,0,0,0.8)] backdrop-blur-md">
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-start gap-2 min-w-0">
-                <span
-                  className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[9px] font-black uppercase ${
-                    appSettings.announcementType === 'event'
-                      ? 'bg-amber-400 text-slate-950'
-                      : appSettings.announcementType === 'info'
-                        ? 'bg-sky-400 text-slate-950'
-                        : 'bg-emerald-400 text-slate-950'
-                  }`}
-                >
-                  {appSettings.announcementType}
-                </span>
-                <span className="leading-snug font-semibold text-slate-100 break-words">
-                  {appSettings.announcementText}
-                </span>
-              </div>
-              <button
-                type="button"
-                aria-label="Dismiss announcement"
-                onClick={() => {
-                  setDismissedAnnouncementId(appSettings.announcementId);
-                  try {
-                    localStorage.setItem(DISMISSED_ANNOUNCEMENT_KEY, appSettings.announcementId);
-                  } catch {
-                    // ignore storage error
-                  }
-                }}
-                className="shrink-0 rounded px-1.5 py-0.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-              >
-                ×
-              </button>
-            </div>
-          </div>
-        )}
-
-      {/* Owner reminder when Maintenance Mode is active */}
-      {ownerAccess && appSettings.maintenanceEnabled && screen !== 'match' && (
-        <button
-          type="button"
-          onClick={() => setShowOwnerStats(true)}
-          className="fixed bottom-3 left-3 z-[60] rounded-lg border border-amber-400/70 bg-amber-950/90 px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider text-amber-200 shadow-lg hover:bg-amber-900 cursor-pointer"
-        >
-          Maintenance ON · Tap to Manage
-        </button>
-      )}
-
-      {/* Fullscreen Maintenance / Update screen for non-owner players */}
-      {appSettings.maintenanceEnabled && !ownerAccess && !showAuthModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Game Updating"
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-gradient-to-b from-[#0b1020] via-[#090d18] to-[#05070d] p-4 text-center"
-        >
-          <div className="w-full max-w-md rounded-3xl border-2 border-amber-400/60 bg-[#0e1424]/95 p-6 shadow-[0_28px_72px_rgba(0,0,0,0.92)]">
-            <div className="mx-auto mb-3 inline-flex rounded-full border border-amber-400/50 bg-amber-500/15 px-3 py-1 text-[10px] font-black uppercase tracking-[0.22em] text-amber-200">
-              Updating Soon
-            </div>
-            <h2 className="font-display text-2xl sm:text-3xl font-black italic uppercase tracking-wide text-white">
-              Back Soon!
-            </h2>
-            <p className="mt-2.5 text-sm leading-relaxed text-slate-300">
-              {appSettings.maintenanceMessage || 'Back soon — updating the game with something awesome!'}
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowAuthModal(true)}
-              className="mt-5 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
-            >
-              Owner Sign In
-            </button>
           </div>
         </div>
       )}

@@ -4,14 +4,17 @@ import {
   doc,
   getDocFromServer,
   initializeFirestore,
+  setLogLevel,
 } from '@firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+
+setLogLevel('error');
 
 export const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(
   app,
   {
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
     ignoreUndefinedProperties: true,
   },
   firebaseConfig.firestoreDatabaseId

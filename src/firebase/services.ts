@@ -99,10 +99,21 @@ export interface OwnerClubStandingRow {
   weekKey: string;
 }
 
+export interface OwnerFighterPopularityRow {
+  fighterId: FighterId;
+  players: number;
+  picks: number;
+}
+
 export interface OwnerAnalyticsSnapshot {
   signedInCount: number;
   guestCount: number;
   ratingCount: number;
+  todayUsers: number;
+  todayGuests: number;
+  weekUsers: number;
+  weekGuests: number;
+  popularFighters: OwnerFighterPopularityRow[];
   recentUsers: OwnerUserRow[];
   recentGuests: OwnerGuestRow[];
   recentRatings: OwnerRatingRow[];
@@ -112,26 +123,6 @@ export interface OwnerAnalyticsSnapshot {
   currentMonthKey: string;
   currentYear: number;
 }
-
-export type AnnouncementType = 'info' | 'event' | 'update';
-
-export interface AppSettings {
-  announcementEnabled: boolean;
-  announcementText: string;
-  announcementType: AnnouncementType;
-  announcementId: string;
-  maintenanceEnabled: boolean;
-  maintenanceMessage: string;
-}
-
-export const DEFAULT_APP_SETTINGS: AppSettings = {
-  announcementEnabled: false,
-  announcementText: '',
-  announcementType: 'update',
-  announcementId: 'init',
-  maintenanceEnabled: false,
-  maintenanceMessage: 'Back soon — updating the game with something awesome!',
-};
 
 export function isOwnerAdmin(user: User | null): boolean {
   if (!user || !user.emailVerified || !user.email) return false;
@@ -515,7 +506,41 @@ export async function fetchOwnerAnalytics(): Promise<OwnerAnalyticsSnapshot> {
       fetchClubYearHistory(currentYear),
     ]);
 
+    const toMillis = (val: unknown): number => {
+      if (val && typeof val === 'object') {
+        if ('toMillis' in val && typeof (val as { toMillis?: unknown }).toMillis === 'function') {
+          return (val as { toMillis: () => number }).toMillis();
+        }
+        if ('seconds' in val && typeof (val as { seconds?: unknown }).seconds === 'number') {
+          return (val as { seconds: number }).seconds * 1000;
+        }
+      }
+      return 0;
+    };
+
+    const now = new Date();
+    const startOfTodayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const sevenDaysAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+
+    let todayUsers = 0;
+    let weekUsers = 0;
+    for (const d of recentUsersSnap.docs) {
+      const data = d.data();
+      const ms = toMillis(data.createdAt) || toMillis(data.updatedAt);
+      if (ms >= startOfTodayMs) todayUsers += 1;
+      if (ms >= sevenDaysAgoMs) weekUsers += 1;
+    }
+
+    let todayGuests = 0;
+    let weekGuests = 0;
+    for (const d of recentGuestsSnap.docs) {
+      const ms = toMillis(d.data().createdAt);
+      if (ms >= startOfTodayMs) todayGuests += 1;
+      if (ms >= sevenDaysAgoMs) weekGuests += 1;
+    }
+
     const lbByUid = new Map<string, { handle: string; rp: number; bestRp: number }>();
+    const fighterStats = new Map<string, { players: number; picks: number }>();
     for (const d of leaderboardSnap.docs) {
       const ld = d.data();
       lbByUid.set(d.id, {
@@ -523,7 +548,23 @@ export async function fetchOwnerAnalytics(): Promise<OwnerAnalyticsSnapshot> {
         rp: clampInt(ld.rp, 0, 99999, STARTING_RP),
         bestRp: clampInt(ld.bestRp, 0, 99999, STARTING_RP),
       });
+      if (typeof ld.favFighterId === 'string' && ld.favFighterId.length > 0) {
+        const fid = ld.favFighterId;
+        const count = clampInt(ld.favFighterCount, 0, 99999, 0);
+        const cur = fighterStats.get(fid) || { players: 0, picks: 0 };
+        cur.players += 1;
+        cur.picks += Math.max(1, count);
+        fighterStats.set(fid, cur);
+      }
     }
+
+    const popularFighters: OwnerFighterPopularityRow[] = Array.from(fighterStats.entries())
+      .map(([fighterId, st]) => ({
+        fighterId: fighterId as FighterId,
+        players: st.players,
+        picks: st.picks,
+      }))
+      .sort((a, b) => b.picks - a.picks || b.players - a.players);
 
     const recentUsers: OwnerUserRow[] = recentUsersSnap.docs.map((d) => {
       const data = d.data();
@@ -573,6 +614,11 @@ export async function fetchOwnerAnalytics(): Promise<OwnerAnalyticsSnapshot> {
       signedInCount: usersCountSnap.data().count,
       guestCount: guestsCountSnap.data().count,
       ratingCount: ratingsCountSnap.data().count,
+      todayUsers,
+      todayGuests,
+      weekUsers,
+      weekGuests,
+      popularFighters,
       recentUsers,
       recentGuests,
       recentRatings,
@@ -584,71 +630,6 @@ export async function fetchOwnerAnalytics(): Promise<OwnerAnalyticsSnapshot> {
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'owner_analytics');
-  }
-}
-
-export function subscribeAppSettings(
-  onUpdate: (settings: AppSettings) => void
-): () => void {
-  const ref = doc(db, 'app_settings', 'global');
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (!snap.exists()) {
-        onUpdate(DEFAULT_APP_SETTINGS);
-        return;
-      }
-      const d = snap.data();
-      const rawType = d.announcementType;
-      const announcementType: AnnouncementType =
-        rawType === 'info' || rawType === 'event' || rawType === 'update' ? rawType : 'update';
-      onUpdate({
-        announcementEnabled: d.announcementEnabled === true,
-        announcementText: typeof d.announcementText === 'string' ? d.announcementText.slice(0, 180) : '',
-        announcementType,
-        announcementId:
-          typeof d.announcementId === 'string' && /^[a-zA-Z0-9_\-]{1,40}$/.test(d.announcementId)
-            ? d.announcementId
-            : 'init',
-        maintenanceEnabled: d.maintenanceEnabled === true,
-        maintenanceMessage:
-          typeof d.maintenanceMessage === 'string' && d.maintenanceMessage.trim().length > 0
-            ? d.maintenanceMessage.slice(0, 220)
-            : DEFAULT_APP_SETTINGS.maintenanceMessage,
-      });
-    },
-    () => {
-      onUpdate(DEFAULT_APP_SETTINGS);
-    }
-  );
-}
-
-export async function saveAppSettings(next: AppSettings): Promise<void> {
-  const current = auth.currentUser;
-  if (!isOwnerAdmin(current)) {
-    handleFirestoreError(new Error('Owner access required'), OperationType.WRITE, 'app_settings/global');
-  }
-  const safeId =
-    /^[a-zA-Z0-9_\-]{1,40}$/.test(next.announcementId)
-      ? next.announcementId
-      : `ann_${Date.now()}`;
-  const payload = {
-    announcementEnabled: Boolean(next.announcementEnabled),
-    announcementText: next.announcementText.trim().slice(0, 180),
-    announcementType:
-      next.announcementType === 'info' || next.announcementType === 'event'
-        ? next.announcementType
-        : 'update',
-    announcementId: safeId,
-    maintenanceEnabled: Boolean(next.maintenanceEnabled),
-    maintenanceMessage:
-      next.maintenanceMessage.trim().slice(0, 220) || DEFAULT_APP_SETTINGS.maintenanceMessage,
-    updatedAt: serverTimestamp(),
-  };
-  try {
-    await setDoc(doc(db, 'app_settings', 'global'), payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'app_settings/global');
   }
 }
 
@@ -673,6 +654,30 @@ export async function adminGiftPlayerCoins(
   } catch {
     return 'error';
   }
+}
+
+export async function adminGiftCoinsToAll(
+  targetUids: string[],
+  delta: number
+): Promise<{ gifted: number; skipped: number; failed: number }> {
+  if (!isOwnerAdmin(auth.currentUser)) {
+    return { gifted: 0, skipped: 0, failed: targetUids.length };
+  }
+  const unique = Array.from(new Set(targetUids.filter(Boolean)));
+  let gifted = 0;
+  let skipped = 0;
+  let failed = 0;
+  const CHUNK_SIZE = 5;
+  for (let i = 0; i < unique.length; i += CHUNK_SIZE) {
+    const slice = unique.slice(i, i + CHUNK_SIZE);
+    const results = await Promise.all(slice.map((uid) => adminGiftPlayerCoins(uid, delta)));
+    for (const r of results) {
+      if (r === 'ok') gifted += 1;
+      else if (r === 'no_wallet') skipped += 1;
+      else failed += 1;
+    }
+  }
+  return { gifted, skipped, failed };
 }
 
 export async function adminGiftPlayerRp(

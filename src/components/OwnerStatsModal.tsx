@@ -1,49 +1,57 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  CalendarDays,
   Check,
   Coins,
+  Copy,
   Crown,
   Download,
   Eye,
   EyeOff,
-  Flame,
+  Gift,
   Loader2,
   Monitor,
   RefreshCw,
   RotateCcw,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
   Star,
+  Swords,
   Trophy,
   UserRound,
   Users,
   X,
 } from './Icons';
 import {
-  AnnouncementType,
-  AppSettings,
   OwnerAnalyticsSnapshot,
   OwnerUserRow,
   adminDeleteRating,
+  adminGiftCoinsToAll,
   adminGiftPlayerCoins,
   adminGiftPlayerRp,
   adminResetPlayerHandle,
   adminSetRatingHidden,
   fetchOwnerAnalytics,
-  saveAppSettings,
 } from '../firebase/services';
 import { formatMonthLabel, getClubName } from '../data/features';
+import { YOUTUBER_ROSTER } from '../data/presets';
 import { soundManager } from '../audio/soundEngine';
 
+const LIVE_GAME_URL = 'https://creator-clash-india-3-d.vercel.app/';
+
+function getFighterLabel(fighterId: string): string {
+  const f = YOUTUBER_ROSTER.find((r) => r.id === fighterId);
+  return f ? f.name : fighterId.replace(/_/g, ' ');
+}
+
 interface OwnerStatsModalProps {
-  appSettings: AppSettings;
-  onSettingsSaved: (next: AppSettings) => void;
   onClose: () => void;
 }
 
-type OwnerTab = 'overview' | 'players' | 'guests' | 'ratings' | 'clubs' | 'controls';
+type OwnerTab = 'overview' | 'players' | 'guests' | 'ratings' | 'clubs';
 
 function csvCell(value: unknown): string {
   const raw = String(value ?? '');
@@ -67,11 +75,7 @@ function downloadCsv(filename: string, headers: string[], rows: unknown[][]): vo
   URL.revokeObjectURL(url);
 }
 
-export function OwnerStatsModal({
-  appSettings,
-  onSettingsSaved,
-  onClose,
-}: OwnerStatsModalProps) {
+export function OwnerStatsModal({ onClose }: OwnerStatsModalProps) {
   const [data, setData] = useState<OwnerAnalyticsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -83,21 +87,8 @@ export function OwnerStatsModal({
   const [playerQuery, setPlayerQuery] = useState('');
   const [confirmResetUid, setConfirmResetUid] = useState<string | null>(null);
   const [confirmDeleteRatingId, setConfirmDeleteRatingId] = useState<string | null>(null);
-
-  // Draft controls state (synced from live appSettings when modal opens)
-  const [annEnabled, setAnnEnabled] = useState(appSettings.announcementEnabled);
-  const [annText, setAnnText] = useState(appSettings.announcementText);
-  const [annType, setAnnType] = useState<AnnouncementType>(appSettings.announcementType);
-  const [maintEnabled, setMaintEnabled] = useState(appSettings.maintenanceEnabled);
-  const [maintMsg, setMaintMsg] = useState(appSettings.maintenanceMessage);
-
-  useEffect(() => {
-    setAnnEnabled(appSettings.announcementEnabled);
-    setAnnText(appSettings.announcementText);
-    setAnnType(appSettings.announcementType);
-    setMaintEnabled(appSettings.maintenanceEnabled);
-    setMaintMsg(appSettings.maintenanceMessage);
-  }, [appSettings]);
+  const [giftAllAmount, setGiftAllAmount] = useState<number>(250);
+  const [confirmGiftAll, setConfirmGiftAll] = useState(false);
 
   const flash = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
     setStatusMsg({ text, tone });
@@ -151,8 +142,66 @@ export function OwnerStatsModal({
 
   const maxStarCount = Math.max(1, ...starCounts.map((c) => c.count));
   const maxClubPoints = Math.max(1, ...(data?.clubStandings.map((c) => c.points) ?? [1]));
+  const maxFighterPicks = Math.max(1, ...(data?.popularFighters.map((f) => f.picks) ?? [1]));
   const guestPhoneCount = data ? data.recentGuests.filter((g) => g.platform === 'phone').length : 0;
   const guestDesktopCount = data ? data.recentGuests.filter((g) => g.platform === 'desktop').length : 0;
+
+  const copyShareText = async (label: string, text: string) => {
+    soundManager.playUiSelect();
+    try {
+      await navigator.clipboard.writeText(text);
+      flash(`${label} copied! Ready to paste.`, 'ok');
+    } catch {
+      flash('Could not copy automatically — please copy the link shown above.', 'err');
+    }
+  };
+
+  const handleNativeShare = async () => {
+    soundManager.playUiSelect();
+    const shareText = `Play Creator Clash India 3D free in your browser (phone or PC)!`;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'Creator Clash India 3D',
+          text: shareText,
+          url: LIVE_GAME_URL,
+        });
+        return;
+      } catch {
+        // user cancelled or share unavailable; fall back to copy
+      }
+    }
+    await copyShareText('Game link & message', `${shareText} ${LIVE_GAME_URL}`);
+  };
+
+  const handleGiftAllPlayers = async () => {
+    if (!data || data.recentUsers.length === 0) {
+      flash('No signed-in players loaded yet.', 'err');
+      return;
+    }
+    if (!confirmGiftAll) {
+      setConfirmGiftAll(true);
+      return;
+    }
+    soundManager.playUiSelect();
+    setConfirmGiftAll(false);
+    setBusyKey('gift_all');
+    const result = await adminGiftCoinsToAll(
+      data.recentUsers.map((u) => u.uid),
+      giftAllAmount
+    );
+    setBusyKey(null);
+    if (result.gifted > 0) {
+      flash(
+        `Gifted +${giftAllAmount} coins to ${result.gifted} player${result.gifted === 1 ? '' : 's'}!${
+          result.skipped > 0 ? ` (${result.skipped} had no wallet yet)` : ''
+        }`,
+        'ok'
+      );
+    } else {
+      flash('No player wallets could receive coins yet.', 'err');
+    }
+  };
 
   const handleGiftCoins = async (user: OwnerUserRow, amount: number) => {
     soundManager.playUiSelect();
@@ -269,63 +318,6 @@ export function OwnerStatsModal({
     }
   };
 
-  const handleSaveAnnouncement = async () => {
-    soundManager.playUiSelect();
-    const cleaned = annText.trim().slice(0, 180);
-    if (annEnabled && !cleaned) {
-      flash('Write a message before turning the banner ON.', 'err');
-      return;
-    }
-    setBusyKey('save_ann');
-    const next: AppSettings = {
-      ...appSettings,
-      announcementEnabled: annEnabled,
-      announcementText: cleaned,
-      announcementType: annType,
-      announcementId: `ann_${Date.now()}`,
-      maintenanceEnabled: maintEnabled,
-      maintenanceMessage: maintMsg.trim().slice(0, 220) || appSettings.maintenanceMessage,
-    };
-    try {
-      await saveAppSettings(next);
-      onSettingsSaved(next);
-      flash(annEnabled ? 'Announcement is now LIVE for all players!' : 'Announcement turned OFF.', 'ok');
-    } catch {
-      flash('Could not save announcement. Check owner login.', 'err');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleSaveMaintenance = async () => {
-    soundManager.playUiSelect();
-    setBusyKey('save_maint');
-    const next: AppSettings = {
-      ...appSettings,
-      announcementEnabled: annEnabled,
-      announcementText: annText.trim().slice(0, 180),
-      announcementType: annType,
-      announcementId: appSettings.announcementId || 'init',
-      maintenanceEnabled: maintEnabled,
-      maintenanceMessage:
-        maintMsg.trim().slice(0, 220) || 'Back soon — updating the game with something awesome!',
-    };
-    try {
-      await saveAppSettings(next);
-      onSettingsSaved(next);
-      flash(
-        maintEnabled
-          ? 'Maintenance mode ON — players see the updating screen (you stay unlocked).'
-          : 'Maintenance mode OFF — game is live for everyone!',
-        'ok'
-      );
-    } catch {
-      flash('Could not save maintenance toggle.', 'err');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
   const exportPlayersCsv = () => {
     if (!data) return;
     soundManager.playUiSelect();
@@ -399,14 +391,13 @@ export function OwnerStatsModal({
     ['guests', `Guests (${data ? data.guestCount : '—'})`],
     ['ratings', `Ratings (${data ? data.ratingCount : '—'})`],
     ['clubs', 'Fan Clubs'],
-    ['controls', 'Controls'],
   ];
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Owner Control Panel"
+      aria-label="Owner Stats Panel"
       className="fixed inset-0 z-50 overflow-y-auto overscroll-contain touch-pan-y bg-[#060911]/92 select-text"
     >
       <div className="flex min-h-full items-start justify-center p-2.5 sm:items-center sm:p-4">
@@ -418,17 +409,11 @@ export function OwnerStatsModal({
                 <span>Owner Only · Private Panel</span>
               </div>
               <h2 className="font-display mt-0.5 text-xl sm:text-2xl font-black italic uppercase tracking-wide text-white">
-                Stats, Players &amp; Controls
+                Stats, Players &amp; Clubs
               </h2>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {appSettings.maintenanceEnabled && (
-                <span className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-500/20 px-2 py-1 text-[10px] font-black uppercase text-amber-200">
-                  <ShieldAlert className="h-3 w-3" />
-                  Maint ON
-                </span>
-              )}
               <button
                 type="button"
                 disabled={loading}
@@ -525,108 +510,7 @@ export function OwnerStatsModal({
           </div>
 
           <div className="mt-3 max-h-[56vh] overflow-y-auto pr-0.5">
-            {activeTab === 'controls' ? (
-              <div className="space-y-3">
-                {/* Feature 5: Announcement Banner */}
-                <div className="rounded-xl border border-sky-400/35 bg-sky-950/25 p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-sky-200">
-                      <Flame className="h-4 w-4 text-sky-300" />
-                      <span>Live Announcement Banner</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setAnnEnabled((v) => !v)}
-                      className={`rounded-lg px-3 py-1 text-[11px] font-black uppercase border cursor-pointer ${
-                        annEnabled
-                          ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
-                          : 'border-white/15 bg-white/5 text-slate-300'
-                      }`}
-                    >
-                      {annEnabled ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-                  <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px] font-bold">
-                    {(['update', 'event', 'info'] as const).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => setAnnType(t)}
-                        className={`rounded-md px-2.5 py-1 uppercase border cursor-pointer ${
-                          annType === t
-                            ? 'border-sky-400/60 bg-sky-500/25 text-sky-100'
-                            : 'border-white/10 bg-white/5 text-slate-400'
-                        }`}
-                      >
-                        {t}
-                      </button>
-                    ))}
-                  </div>
-                  <textarea
-                    rows={2}
-                    maxLength={180}
-                    value={annText}
-                    onChange={(e) => setAnnText(e.target.value)}
-                    placeholder="Example: Weekend Tournament is live! Join now for double coins."
-                    className="mt-2.5 w-full rounded-xl border border-white/15 bg-black/45 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-400/60 focus:outline-none"
-                  />
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-slate-400">{annText.length}/180 chars</span>
-                    <button
-                      type="button"
-                      disabled={busyKey === 'save_ann'}
-                      onClick={() => void handleSaveAnnouncement()}
-                      className="rounded-lg bg-sky-400 px-3.5 py-1.5 text-xs font-black uppercase text-slate-950 hover:bg-sky-300 disabled:opacity-60 cursor-pointer"
-                    >
-                      {busyKey === 'save_ann' ? 'Saving...' : 'Save Announcement'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Feature 8: Maintenance / Update Mode */}
-                <div className="rounded-xl border border-amber-400/40 bg-amber-950/20 p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-amber-200">
-                      <ShieldAlert className="h-4 w-4 text-amber-300" />
-                      <span>Maintenance / Update Mode</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setMaintEnabled((v) => !v)}
-                      className={`rounded-lg px-3 py-1 text-[11px] font-black uppercase border cursor-pointer ${
-                        maintEnabled
-                          ? 'border-amber-400/70 bg-amber-500/30 text-amber-100'
-                          : 'border-white/15 bg-white/5 text-slate-300'
-                      }`}
-                    >
-                      {maintEnabled ? 'ON (LOCKED)' : 'OFF (LIVE)'}
-                    </button>
-                  </div>
-                  <p className="mt-1.5 text-[11px] text-slate-300">
-                    When ON, regular players see the updating screen while your signed-in owner account can still enter and test the game.
-                  </p>
-                  <textarea
-                    rows={2}
-                    maxLength={220}
-                    value={maintMsg}
-                    onChange={(e) => setMaintMsg(e.target.value)}
-                    placeholder="Back soon — updating the game with something awesome!"
-                    className="mt-2.5 w-full rounded-xl border border-white/15 bg-black/45 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400/60 focus:outline-none"
-                  />
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-slate-400">{maintMsg.length}/220 chars</span>
-                    <button
-                      type="button"
-                      disabled={busyKey === 'save_maint'}
-                      onClick={() => void handleSaveMaintenance()}
-                      className="rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-black uppercase text-slate-950 hover:bg-amber-300 disabled:opacity-60 cursor-pointer"
-                    >
-                      {busyKey === 'save_maint' ? 'Saving...' : 'Save Maintenance'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : loading && !data ? (
+            {loading && !data ? (
               <div className="flex py-10 items-center justify-center gap-2 text-sm text-slate-300">
                 <Loader2 className="h-5 w-5 animate-spin text-emerald-400" />
                 <span>Loading private analytics...</span>
@@ -637,6 +521,142 @@ export function OwnerStatsModal({
               </div>
             ) : activeTab === 'overview' && data ? (
               <div className="space-y-3">
+                {/* #1: Today's New Players vs This Week */}
+                <div className="rounded-xl border border-emerald-400/35 bg-emerald-950/20 p-3.5">
+                  <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-200">
+                    <CalendarDays className="h-4 w-4 text-emerald-300" />
+                    <span>New &amp; Active Players</span>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-lg border border-emerald-400/25 bg-black/35 p-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                        Today
+                      </div>
+                      <div className="font-display mt-0.5 text-2xl font-black text-white">
+                        {data.todayUsers + data.todayGuests}
+                      </div>
+                      <div className="text-[10px] text-slate-300">
+                        {data.todayUsers} signed in · {data.todayGuests} guest
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-sky-400/25 bg-black/35 p-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                        Last 7 Days
+                      </div>
+                      <div className="font-display mt-0.5 text-2xl font-black text-white">
+                        {data.weekUsers + data.weekGuests}
+                      </div>
+                      <div className="text-[10px] text-slate-300">
+                        {data.weekUsers} signed in · {data.weekGuests} guest
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* #2: Most Popular Fighters */}
+                <div className="rounded-xl border border-orange-400/30 bg-black/35 p-3.5">
+                  <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-orange-200">
+                    <Swords className="h-4 w-4 text-orange-400" />
+                    <span>Most Popular Fighters</span>
+                  </div>
+                  {data.popularFighters.length === 0 ? (
+                    <p className="mt-2 text-[11px] text-slate-400">
+                      Fighter picks will appear as players complete matches.
+                    </p>
+                  ) : (
+                    <div className="mt-2.5 space-y-2">
+                      {data.popularFighters.slice(0, 6).map((f, idx) => (
+                        <div key={f.fighterId} className="space-y-1 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-bold text-white">
+                              #{idx + 1} {getFighterLabel(f.fighterId)}
+                            </span>
+                            <span className="shrink-0 font-mono text-[11px] text-orange-200">
+                              {f.picks} pick{f.picks === 1 ? '' : 's'} · {f.players} player{f.players === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-orange-500 via-amber-400 to-yellow-300"
+                              style={{ width: `${Math.max(4, Math.round((f.picks / maxFighterPicks) * 100))}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* #5: Quick Share Card */}
+                <div className="rounded-xl border border-sky-400/35 bg-sky-950/20 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-200">
+                      <Share2 className="h-4 w-4 text-sky-300" />
+                      <span>Quick Share Card</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleNativeShare()}
+                      className="inline-flex items-center gap-1 rounded-lg bg-sky-400 px-2.5 py-1 text-[10px] font-black uppercase text-slate-950 hover:bg-sky-300 cursor-pointer"
+                    >
+                      <Share2 className="h-3 w-3" />
+                      Share
+                    </button>
+                  </div>
+                  <div className="mt-2 rounded-lg border border-white/10 bg-black/45 px-2.5 py-1.5 font-mono text-[11px] text-sky-200 truncate">
+                    {LIVE_GAME_URL}
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => void copyShareText('Link', LIVE_GAME_URL)}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2 py-1.5 text-white hover:bg-white/15 cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      Copy Link
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyShareText(
+                          'YouTube comment',
+                          `I made a free 3D fighting game inspired by Indian creators! Play right in your browser (phone or PC): ${LIVE_GAME_URL}`
+                        )
+                      }
+                      className="flex items-center justify-center gap-1 rounded-lg border border-rose-400/40 bg-rose-500/15 px-2 py-1.5 text-rose-100 hover:bg-rose-500/25 cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      YouTube
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyShareText(
+                          'WhatsApp message',
+                          `Try my 3D fighting game! Free on phone & PC — challenge me now: ${LIVE_GAME_URL}`
+                        )
+                      }
+                      className="flex items-center justify-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2 py-1.5 text-emerald-100 hover:bg-emerald-500/25 cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      WhatsApp
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyShareText(
+                          'Instagram caption',
+                          `Just launched my 3D Creator Fighting Game! Play free now: ${LIVE_GAME_URL} #gaming #3dgame #indiangamers`
+                        )
+                      }
+                      className="flex items-center justify-center gap-1 rounded-lg border border-fuchsia-400/40 bg-fuchsia-500/15 px-2 py-1.5 text-fuchsia-100 hover:bg-fuchsia-500/25 cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      Instagram
+                    </button>
+                  </div>
+                </div>
+
                 <div className="rounded-xl border border-white/10 bg-black/35 p-3.5">
                   <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-200">
                     <BarChart3 className="h-4 w-4 text-amber-400" />
@@ -729,6 +749,61 @@ export function OwnerStatsModal({
               </div>
             ) : activeTab === 'players' && data ? (
               <div className="space-y-2.5">
+                {/* #4: Gift Coins to Everyone */}
+                <div className="rounded-xl border border-amber-400/40 bg-amber-950/25 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-200">
+                      <Gift className="h-4 w-4 text-amber-300" />
+                      <span>Gift Coins to Everyone ({data.recentUsers.length} players)</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {[100, 250, 500, 1000].map((amt) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          onClick={() => {
+                            setGiftAllAmount(amt);
+                            setConfirmGiftAll(false);
+                          }}
+                          className={`rounded-md px-2 py-1 text-[10px] font-bold border cursor-pointer ${
+                            giftAllAmount === amt
+                              ? 'border-amber-300 bg-amber-400/25 text-amber-100'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          +{amt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-slate-300">
+                      Adds +{giftAllAmount} coins to every signed-in player wallet.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busyKey === 'gift_all' || data.recentUsers.length === 0}
+                      onClick={() => void handleGiftAllPlayers()}
+                      className={`shrink-0 inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-black uppercase disabled:opacity-50 cursor-pointer ${
+                        confirmGiftAll
+                          ? 'bg-rose-500 text-white hover:bg-rose-400'
+                          : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                      }`}
+                    >
+                      {busyKey === 'gift_all' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Coins className="h-3.5 w-3.5" />
+                      )}
+                      {busyKey === 'gift_all'
+                        ? 'Sending...'
+                        : confirmGiftAll
+                          ? `Confirm +${giftAllAmount} to All`
+                          : 'Gift All'}
+                    </button>
+                  </div>
+                </div>
+
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
